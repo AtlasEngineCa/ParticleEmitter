@@ -1,0 +1,36 @@
+package net.worldseed.particleemitter.effect;
+
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * Minestom-specific rendering settings, read from the optional
+ * {@code particle_effect.description.minestom} object of a {@code .particle.json} (Snowstorm ignores it).
+ *
+ * @param particle          vanilla particle used to draw: {@code "trail"} (default: exact colour, lifetime and
+ *                          straight-line motion), {@code "dust"}, {@code "dust_color_transition"}, or any other
+ *                          particle key (sent once with its velocity)
+ * @param segmentTicks      ticks per straight segment for moving particles (trail) / resample interval (dust)
+ * @param refreshTicks      ticks between redraws of a particle that does not move
+ * @param maxPacketsPerTick per-emitter network budget; spawns beyond it are dropped, redraws are deferred
+ * @param maxAlive          hard cap on simulated particles of one emitter
+ * @param viewDistance      players further than this from the emitter receive nothing
+ * @param altParticle       optional second particle; a particle uses it when {@code alt_when} (Molang, evaluated
+ *                          in the particle's scope at spawn) is non-zero. Lets one effect mix e.g. chunky dust
+ *                          outlines with exact trail sparks.
+ */
+public record RenderSettings(String particle, int segmentTicks, int refreshTicks,
+                             int maxPacketsPerTick, int maxAlive, double viewDistance,
+                             @Nullable String altParticle) {
+    public static final RenderSettings DEFAULT = new RenderSettings("trail", 3, 10, 96, 512, 64, null);
+
+    public RenderSettings(String particle, int segmentTicks, int refreshTicks, int maxPacketsPerTick, int maxAlive, double viewDistance) {
+        this(particle, segmentTicks, refreshTicks, maxPacketsPerTick, maxAlive, viewDistance, null);
+    }
+
+    public RenderSettings {
+        segmentTicks = Math.max(1, segmentTicks);
+        refreshTicks = Math.max(1, refreshTicks);
+        maxPacketsPerTick = Math.max(1, maxPacketsPerTick);
+        maxAlive = Math.max(1, maxAlive);
+    }
+}
