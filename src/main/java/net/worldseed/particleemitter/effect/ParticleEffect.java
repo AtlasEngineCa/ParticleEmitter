@@ -12,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * An immutable, parsed Snowstorm ({@code .particle.json}) effect. Play it with
@@ -20,6 +22,8 @@ import java.util.List;
  */
 public final class ParticleEffect {
     private final String identifier;
+    private final String formatVersion;
+    private final RenderParameters renderParameters;
     private final MolangVariables variables;
     private final List<String> warnings;
 
@@ -29,26 +33,42 @@ public final class ParticleEffect {
     private final EmitterRate rate;
     private final EmitterLifetime lifetime;
     private final EmitterShape shape;
+    private final ParticleEvent.EmitterEvents emitterEvents;
 
+    private final MolangExpression particleCreation;
     private final MolangExpression particleUpdate;
     private final MolangExpression particleRender;
     private final @Nullable MolangExpression particleMaxLifetime;
     private final @Nullable MolangExpression particleExpiration;
+    private final ParticleEvent.ParticleEvents particleEvents;
+    private final Set<String> expireIfInBlocks;
+    private final Set<String> expireIfNotInBlocks;
+    private final @Nullable ParticleKillPlane killPlane;
     private final ParticleMotion motion;
+    private final @Nullable ParticleCollision collision;
+    private final ParticleBillboard billboard;
     private final ParticleTint tint;
-    private final MolangExpression size;
+    private final boolean lit;
+    private final Map<String, ParticleEvent.Action> events;
     private final RenderSettings render;
     private final boolean usesColorVariables;
     private final @Nullable MolangExpression altWhen;
 
-    ParticleEffect(String identifier, MolangVariables variables, List<String> warnings, LocalSpace localSpace,
+    ParticleEffect(String identifier, String formatVersion, RenderParameters renderParameters,
+                   MolangVariables variables, List<String> warnings, LocalSpace localSpace,
                    MolangExpression emitterCreation, MolangExpression emitterUpdate, EmitterRate rate,
-                   EmitterLifetime lifetime, EmitterShape shape, MolangExpression particleUpdate,
-                   MolangExpression particleRender, @Nullable MolangExpression particleMaxLifetime,
-                   @Nullable MolangExpression particleExpiration, ParticleMotion motion, ParticleTint tint,
-                   MolangExpression size, RenderSettings render, @Nullable MolangExpression altWhen) {
-        this.altWhen = altWhen;
+                   EmitterLifetime lifetime, EmitterShape shape, ParticleEvent.EmitterEvents emitterEvents,
+                   MolangExpression particleCreation, MolangExpression particleUpdate, MolangExpression particleRender,
+                   @Nullable MolangExpression particleMaxLifetime, @Nullable MolangExpression particleExpiration,
+                   ParticleEvent.ParticleEvents particleEvents, Set<String> expireIfInBlocks,
+                   Set<String> expireIfNotInBlocks, @Nullable ParticleKillPlane killPlane,
+                   ParticleMotion motion, @Nullable ParticleCollision collision,
+                   ParticleBillboard billboard, ParticleTint tint, boolean lit,
+                   Map<String, ParticleEvent.Action> events, RenderSettings render,
+                   @Nullable MolangExpression altWhen) {
         this.identifier = identifier;
+        this.formatVersion = formatVersion;
+        this.renderParameters = renderParameters;
         this.variables = variables;
         this.warnings = List.copyOf(warnings);
         this.localSpace = localSpace;
@@ -57,20 +77,37 @@ public final class ParticleEffect {
         this.rate = rate;
         this.lifetime = lifetime;
         this.shape = shape;
+        this.emitterEvents = emitterEvents;
+        this.particleCreation = particleCreation;
         this.particleUpdate = particleUpdate;
         this.particleRender = particleRender;
         this.particleMaxLifetime = particleMaxLifetime;
         this.particleExpiration = particleExpiration;
+        this.particleEvents = particleEvents;
+        this.expireIfInBlocks = Set.copyOf(expireIfInBlocks);
+        this.expireIfNotInBlocks = Set.copyOf(expireIfNotInBlocks);
+        this.killPlane = killPlane;
         this.motion = motion;
+        this.collision = collision;
+        this.billboard = billboard;
         this.tint = tint;
-        this.size = size;
+        this.lit = lit;
+        this.events = Map.copyOf(events);
         this.render = render;
-        this.usesColorVariables = variables.find("color_r") >= 0 || variables.find("color_g") >= 0 || variables.find("color_b") >= 0;
+        this.altWhen = altWhen;
+        this.usesColorVariables = variables.find("color_r") >= 0
+                || variables.find("color_g") >= 0
+                || variables.find("color_b") >= 0
+                || variables.find("color_a") >= 0;
     }
 
     /** Parses a Snowstorm effect. Throws {@link net.worldseed.particleemitter.molang.MolangException} or {@link IllegalArgumentException} on malformed input. */
     public static ParticleEffect parse(JsonObject json) {
         return ParticleEffectParser.parse(json);
+    }
+
+    public static ParticleEffect parse(String json) {
+        return parse(JsonParser.parseString(json).getAsJsonObject());
     }
 
     public static ParticleEffect parse(Reader reader) {
@@ -85,6 +122,14 @@ public final class ParticleEffect {
 
     public String identifier() {
         return identifier;
+    }
+
+    public String formatVersion() {
+        return formatVersion;
+    }
+
+    public RenderParameters renderParameters() {
+        return renderParameters;
     }
 
     public MolangVariables variables() {
@@ -120,6 +165,14 @@ public final class ParticleEffect {
         return shape;
     }
 
+    public ParticleEvent.EmitterEvents emitterEvents() {
+        return emitterEvents;
+    }
+
+    public MolangExpression particleCreation() {
+        return particleCreation;
+    }
+
     public MolangExpression particleUpdate() {
         return particleUpdate;
     }
@@ -136,17 +189,50 @@ public final class ParticleEffect {
         return particleExpiration;
     }
 
+    public ParticleEvent.ParticleEvents particleEvents() {
+        return particleEvents;
+    }
+
+    public Set<String> expireIfInBlocks() {
+        return expireIfInBlocks;
+    }
+
+    public Set<String> expireIfNotInBlocks() {
+        return expireIfNotInBlocks;
+    }
+
+    public @Nullable ParticleKillPlane killPlane() {
+        return killPlane;
+    }
+
     public ParticleMotion motion() {
         return motion;
+    }
+
+    public @Nullable ParticleCollision collision() {
+        return collision;
+    }
+
+    public ParticleBillboard billboard() {
+        return billboard;
     }
 
     public ParticleTint tint() {
         return tint;
     }
 
-    /** Billboard width (Bedrock units); maps to dust scale. */
+    /** True if {@code minecraft:particle_appearance_lighting} is present (particles use world light instead of full-bright). */
+    public boolean lit() {
+        return lit;
+    }
+
+    public Map<String, ParticleEvent.Action> events() {
+        return events;
+    }
+
+    /** Billboard half-width (Bedrock units); maps to dust scale. */
     public MolangExpression size() {
-        return size;
+        return billboard.sizeX();
     }
 
     public RenderSettings render() {
@@ -158,7 +244,7 @@ public final class ParticleEffect {
         return altWhen;
     }
 
-    /** True if the effect reads {@code variable.color_r/g/b}; colour overrides then flow through those variables. */
+    /** True if the effect reads {@code variable.color_r/g/b/a}; colour overrides then flow through those variables. */
     public boolean usesColorVariables() {
         return usesColorVariables;
     }

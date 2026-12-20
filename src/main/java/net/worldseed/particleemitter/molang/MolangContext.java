@@ -1,5 +1,7 @@
 package net.worldseed.particleemitter.molang;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.util.Arrays;
 import java.util.SplittableRandom;
 import java.util.random.RandomGenerator;
@@ -13,13 +15,33 @@ import java.util.random.RandomGenerator;
  * Not thread-safe; one context belongs to one emitter instance.
  */
 public final class MolangContext {
+    /** Resolves custom {@code query.*} / {@code q.*} calls. Return {@link Double#NaN} if unknown. */
+    @FunctionalInterface
+    public interface QueryResolver {
+        double resolve(String name, double[] args);
+    }
+
     private final MolangVariables variables;
     private double[] emitterValues;
     private boolean[] emitterSet;
     private double[] particleValues;
     private boolean[] particleSet;
     private RandomGenerator random;
+    private @Nullable QueryResolver queryResolver;
     private int curveDepth;
+
+    // control-flow flags for multi-statement programs and loop()
+    boolean returning;
+    double returnValue;
+    boolean breaking;
+    boolean continuing;
+
+    // query state written by the runtime
+    private double deltaTime = 0.05;
+    private double groundSpeed;
+    private double verticalSpeed;
+    private boolean inWater;
+    private boolean onGround;
 
     public MolangContext(MolangVariables variables) {
         this(variables, new SplittableRandom());
@@ -42,6 +64,59 @@ public final class MolangContext {
 
     public void setRandom(RandomGenerator random) {
         this.random = random;
+    }
+
+    public void setQueryResolver(@Nullable QueryResolver resolver) {
+        this.queryResolver = resolver;
+    }
+
+    public @Nullable QueryResolver queryResolver() {
+        return queryResolver;
+    }
+
+    public void setDeltaTime(double deltaTime) {
+        this.deltaTime = deltaTime;
+    }
+
+    public void setMotionQueries(double groundSpeed, double verticalSpeed, boolean inWater, boolean onGround) {
+        this.groundSpeed = groundSpeed;
+        this.verticalSpeed = verticalSpeed;
+        this.inWater = inWater;
+        this.onGround = onGround;
+    }
+
+    /** Evaluates a {@code query.*} / {@code q.*} name; returns {@code Double.NaN} if not resolved. */
+    public double resolveQuery(String name, double[] args) {
+        if (queryResolver != null) {
+            double v = queryResolver.resolve(name, args);
+            if (!Double.isNaN(v)) return v;
+        }
+        return switch (name) {
+            case "life_time", "anim_time", "actor_life_time", "time" ->
+                    inParticle() ? get(MolangVariables.PARTICLE_AGE) : get(MolangVariables.EMITTER_AGE);
+            case "delta_time" -> deltaTime;
+            case "ground_speed" -> groundSpeed;
+            case "vertical_speed" -> verticalSpeed;
+            case "is_in_water" -> inWater ? 1.0 : 0.0;
+            case "is_on_ground" -> onGround ? 1.0 : 0.0;
+            default -> Double.NaN;
+        };
+    }
+
+    public static boolean isBuiltInQuery(String name) {
+        return switch (name) {
+            case "life_time", "anim_time", "actor_life_time", "time",
+                 "delta_time", "ground_speed", "vertical_speed",
+                 "is_in_water", "is_on_ground" -> true;
+            default -> false;
+        };
+    }
+
+    void resetFlow() {
+        returning = false;
+        breaking = false;
+        continuing = false;
+        returnValue = 0;
     }
 
     private void ensure(int slot) {

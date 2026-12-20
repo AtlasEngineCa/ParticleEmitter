@@ -6,17 +6,18 @@ import org.jetbrains.annotations.Nullable;
  * Minestom-specific rendering settings, read from the optional
  * {@code particle_effect.description.minestom} object of a {@code .particle.json} (Snowstorm ignores it).
  *
- * @param particle          vanilla particle used to draw: {@code "trail"} (default: exact colour, lifetime and
- *                          straight-line motion), {@code "dust"}, {@code "dust_color_transition"}, or any other
- *                          particle key (sent once with its velocity)
- * @param segmentTicks      ticks per straight segment for moving particles (trail) / resample interval (dust)
+ * @param particle          renderer used to draw: {@code "trail"} (default: exact colour, lifetime and
+ *                          straight-line motion), {@code "dust"}, {@code "dust_color_transition"},
+ *                          {@code "text_display"} (custom sprite / flipbook / RGBA / spin via TextDisplay),
+ *                          {@code "auto"} (TextDisplay when a font atlas has the effect's texture, else trail),
+ *                          or any vanilla particle key (sent once with its velocity)
+ * @param segmentTicks      ticks per straight segment for moving particles (trail) / resample interval (dust) / update step (text_display)
  * @param refreshTicks      ticks between redraws of a particle that does not move
  * @param maxPacketsPerTick per-emitter network budget; spawns beyond it are dropped, redraws are deferred
  * @param maxAlive          hard cap on simulated particles of one emitter
  * @param viewDistance      players further than this from the emitter receive nothing
  * @param altParticle       optional second particle; a particle uses it when {@code alt_when} (Molang, evaluated
- *                          in the particle's scope at spawn) is non-zero. Lets one effect mix e.g. chunky dust
- *                          outlines with exact trail sparks.
+ *                          in the particle's scope at spawn) is non-zero.
  */
 public record RenderSettings(String particle, int segmentTicks, int refreshTicks,
                              int maxPacketsPerTick, int maxAlive, double viewDistance,

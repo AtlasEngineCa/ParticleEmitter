@@ -1,11 +1,16 @@
 package net.worldseed.particleemitter.runtime;
 
 import net.kyori.adventure.util.RGBLike;
+import net.minestom.server.entity.Player;
 import net.minestom.server.particle.Particle;
+import net.worldseed.particleemitter.molang.MolangContext;
+import net.worldseed.particleemitter.render.ParticleBackend;
+import net.worldseed.particleemitter.render.ParticleFontAtlas;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * Per-play parameters. Mutable builder; {@link ParticleEffects#play} copies what it needs.
@@ -16,9 +21,15 @@ import java.util.Map;
 public final class PlayOptions {
     final Map<String, Double> variables = new HashMap<>();
     double yaw = Double.NaN;
+    double pitch = Double.NaN;
     double scale = 1;
     double @Nullable [] color;
     @Nullable Particle particle;
+    @Nullable ParticleBackend backend;
+    @Nullable ParticleFontAtlas fontAtlas;
+    @Nullable MolangContext.QueryResolver queryResolver;
+    @Nullable Predicate<Player> viewerFilter;
+    @Nullable Runnable onComplete;
     int maxPacketsPerTick = -1;
     int maxParticles = -1;
     double viewDistance = -1;
@@ -50,6 +61,11 @@ public final class PlayOptions {
         return this;
     }
 
+    public PlayOptions pitch(double degrees) {
+        this.pitch = degrees;
+        return this;
+    }
+
     /** Geometric scale of positions and velocities (not of variable-driven sizes). */
     public PlayOptions scale(double scale) {
         this.scale = scale;
@@ -57,22 +73,64 @@ public final class PlayOptions {
     }
 
     /**
-     * Colour override. Exposed as {@code variable.color_r/g/b} (0..1); effects that do not read those
+     * Colour override. Exposed as {@code variable.color_r/g/b/a} (0..1); effects that do not read those
      * variables have their tint replaced outright.
      */
     public PlayOptions color(RGBLike rgb) {
-        this.color = new double[]{rgb.red() / 255.0, rgb.green() / 255.0, rgb.blue() / 255.0};
+        this.color = new double[]{rgb.red() / 255.0, rgb.green() / 255.0, rgb.blue() / 255.0, 1.0};
         return this;
     }
 
     public PlayOptions color(int rgb) {
-        this.color = new double[]{((rgb >> 16) & 0xFF) / 255.0, ((rgb >> 8) & 0xFF) / 255.0, (rgb & 0xFF) / 255.0};
+        this.color = new double[]{((rgb >> 16) & 0xFF) / 255.0, ((rgb >> 8) & 0xFF) / 255.0, (rgb & 0xFF) / 255.0, 1.0};
+        return this;
+    }
+
+    public PlayOptions color(int rgb, double alpha) {
+        this.color = new double[]{((rgb >> 16) & 0xFF) / 255.0, ((rgb >> 8) & 0xFF) / 255.0, (rgb & 0xFF) / 255.0, alpha};
         return this;
     }
 
     /** Draw with this vanilla particle instead of the effect's {@code description.minestom.particle}. */
     public PlayOptions particle(Particle particle) {
         this.particle = particle;
+        this.backend = null;
+        return this;
+    }
+
+    /** Draw with an explicit rendering backend (e.g. {@link ParticleBackend.TextDisplay#DEFAULT}). */
+    public PlayOptions backend(ParticleBackend backend) {
+        this.backend = backend;
+        this.particle = null;
+        return this;
+    }
+
+    /** Render this play using custom {@code TextDisplay} entities. */
+    public PlayOptions textDisplay() {
+        return backend(ParticleBackend.TextDisplay.DEFAULT);
+    }
+
+    /** Custom font atlas override for this play (otherwise uses {@link ParticleEffects#fontAtlas()}). */
+    public PlayOptions fontAtlas(@Nullable ParticleFontAtlas atlas) {
+        this.fontAtlas = atlas;
+        return this;
+    }
+
+    /** Custom Molang {@code query.*} resolver for this play. */
+    public PlayOptions queryResolver(@Nullable MolangContext.QueryResolver resolver) {
+        this.queryResolver = resolver;
+        return this;
+    }
+
+    /** Restricts which players in range receive this effect. */
+    public PlayOptions viewerFilter(@Nullable Predicate<Player> filter) {
+        this.viewerFilter = filter;
+        return this;
+    }
+
+    /** Callback invoked when this effect finishes or is stopped. */
+    public PlayOptions onComplete(@Nullable Runnable callback) {
+        this.onComplete = callback;
         return this;
     }
 

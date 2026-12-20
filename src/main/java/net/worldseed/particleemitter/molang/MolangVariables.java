@@ -25,13 +25,15 @@ public final class MolangVariables {
     public static final int PARTICLE_RANDOM_3 = 10;
     public static final int PARTICLE_RANDOM_4 = 11;
     public static final int PARTICLE_COUNT = 12;
+    public static final int PARTICLE_BOUNCES = 13;
+    public static final int PARTICLE_SPEED = 14;
 
     private static final String[] BUILT_INS = {
             "emitter_age", "emitter_lifetime",
             "emitter_random_1", "emitter_random_2", "emitter_random_3", "emitter_random_4",
             "particle_age", "particle_lifetime",
             "particle_random_1", "particle_random_2", "particle_random_3", "particle_random_4",
-            "particle_count"
+            "particle_count", "particle_bounces", "particle_speed"
     };
 
     private final Map<String, Integer> slots = new LinkedHashMap<>();

@@ -7,6 +7,7 @@ import net.minestom.server.entity.Entity;
 import net.minestom.server.instance.Instance;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -20,6 +21,11 @@ public interface EffectAnchor {
 
     /** Yaw in degrees, or NaN to keep the play option's yaw. */
     default double yaw() {
+        return Double.NaN;
+    }
+
+    /** Pitch in degrees, or NaN to keep the play option's pitch. */
+    default double pitch() {
         return Double.NaN;
     }
 
@@ -52,6 +58,31 @@ public interface EffectAnchor {
         };
     }
 
+    /** A moving point with a dynamic yaw supplier (e.g. a model bone or locator). Return null from {@code position} to end. */
+    static EffectAnchor following(Instance instance, Supplier<@Nullable Point> position, DoubleSupplier yaw) {
+        return new EffectAnchor() {
+            @Override
+            public Instance instance() {
+                return instance;
+            }
+
+            @Override
+            public @Nullable Point position() {
+                return position.get();
+            }
+
+            @Override
+            public double yaw() {
+                return yaw.getAsDouble();
+            }
+        };
+    }
+
+    /** An entity at its origin, following its yaw. */
+    static EffectAnchor entity(Entity entity) {
+        return entity(entity, Vec.ZERO, true);
+    }
+
     /**
      * An entity. {@code offset} is in the entity's frame (+Z forward, +Y up) and is rotated by its yaw,
      * e.g. {@code new Vec(-0.4, 1.4, 0.3)} for a right hand. The effect ends when the entity is removed.
@@ -75,6 +106,11 @@ public interface EffectAnchor {
             @Override
             public double yaw() {
                 return followYaw ? entity.getPosition().yaw() : Double.NaN;
+            }
+
+            @Override
+            public double pitch() {
+                return followYaw ? entity.getPosition().pitch() : Double.NaN;
             }
 
             @Override

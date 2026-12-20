@@ -9,19 +9,23 @@ import net.minestom.server.particle.Particle;
 import java.util.Locale;
 
 /**
- * How simulated particles become vanilla particles. Vanilla particles cannot be moved or recoloured
- * after they spawn, so each backend picks a strategy:
+ * How simulated particles are rendered for clients:
  * <ul>
  *     <li>{@link Trail} ({@code minecraft:trail}): exact colour, exact lifetime and straight-line motion
  *     to a target. Moving particles are drawn as a chain of short segments along the simulated path;
  *     still particles are re-drawn every {@code refreshTicks}. Full-bright, fixed size (~0.26).</li>
  *     <li>{@link Dust}: colour and size, but a random client-side lifetime and no motion. Moving
  *     particles are re-sampled along the path every {@code segmentTicks}.</li>
- *     <li>{@link OneShot}: any other particle, sent once with its velocity; the client simulates it.</li>
+ *     <li>{@link OneShot}: any other vanilla particle, sent once with its velocity; the client simulates it.</li>
+ *     <li>{@link TextDisplay}: packet-based {@code TextDisplay} entity per particle supporting completely
+ *     custom textures, flipbooks, arbitrary RGBA tinting, alpha, non-uniform 2D size, 2D spin,
+ *     3D facing modes, world lighting, smooth interpolation, and instant removal on {@code stop()}.</li>
+ *     <li>{@link Auto}: uses {@link TextDisplay} when a {@link ParticleFontAtlas} has a sprite for the
+ *     effect, otherwise falls back to {@link Trail}.</li>
  * </ul>
  */
 public sealed interface ParticleBackend {
-    /** True if particles must be re-drawn to stay visible / follow their path. */
+    /** True if particles must be re-drawn / updated while alive. */
     boolean redraws();
 
     record Trail() implements ParticleBackend {
@@ -45,6 +49,28 @@ public sealed interface ParticleBackend {
         }
     }
 
+    /**
+     * Custom particle renderer using virtual {@code TextDisplay} entities.
+     *
+     * @param solidQuadFallback if true (default), renders a solid RGBA quad when no font atlas entry exists
+     */
+    record TextDisplay(boolean solidQuadFallback) implements ParticleBackend {
+        public static final TextDisplay DEFAULT = new TextDisplay(true);
+
+        @Override
+        public boolean redraws() {
+            return true;
+        }
+    }
+
+    /** Uses {@link TextDisplay} when a font atlas has the effect's sprite, else {@link Trail}. */
+    record Auto() implements ParticleBackend {
+        @Override
+        public boolean redraws() {
+            return true;
+        }
+    }
+
     static ParticleBackend of(String key) {
         String k = key.toLowerCase(Locale.ROOT);
         if (k.startsWith("minecraft:")) k = k.substring(10);
@@ -52,6 +78,8 @@ public sealed interface ParticleBackend {
             case "trail" -> new Trail();
             case "dust" -> new Dust(false);
             case "dust_color_transition" -> new Dust(true);
+            case "text_display", "custom" -> TextDisplay.DEFAULT;
+            case "auto" -> new Auto();
             default -> {
                 Particle p = Particle.fromKey("minecraft:" + k);
                 if (p == null) throw new IllegalArgumentException("Unknown particle '" + key + "'");

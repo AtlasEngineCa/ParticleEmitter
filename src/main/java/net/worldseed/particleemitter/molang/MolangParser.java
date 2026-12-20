@@ -10,17 +10,22 @@ import java.util.function.Consumer;
  * <p>
  * Supported: numbers, {@code true/false}, arithmetic, comparisons, {@code && || !},
  * ternary {@code a ? b : c} and binary conditional {@code a ? b}, null coalescing {@code ??},
- * assignment to {@code variable./v./temp./t.} names, multi-statement programs with {@code ;}
- * and {@code return}, {@code {...}} blocks, and the {@code math.*} library (trig in degrees).
+ * assignment to {@code variable./v./temp./t.} names, multi-statement programs with {@code ;},
+ * {@code return}, {@code loop(count, body)}, {@code break}, {@code continue}, {@code {...}} blocks,
+ * {@code query./q.} queries, and the {@code math.*} library (trig in degrees, all 30 Bedrock easings).
  * Identifiers are case-insensitive. Unknown queries, namespaces and functions evaluate to 0
  * and are reported through the warning sink instead of failing the whole effect.
  */
 public final class MolangParser {
+    private static final int MAX_LOOP_ITERATIONS = 1024;
+    private static final double[] EMPTY_ARGS = new double[0];
+
     private final String source;
     private final MolangVariables variables;
     private final Consumer<String> warnings;
     private final List<Token> tokens;
     private int pos;
+    private boolean usesFlowControl;
 
     private MolangParser(String source, MolangVariables variables, Consumer<String> warnings) {
         this.source = source;
@@ -37,7 +42,7 @@ public final class MolangParser {
     public static MolangExpression parse(String source, MolangVariables variables, Consumer<String> warnings) {
         if (source == null || source.isBlank()) return MolangExpression.ZERO;
         MolangParser parser = new MolangParser(source, variables, warnings);
-        MolangExpression program = parser.program();
+        MolangExpression program = parser.program(true);
         if (!parser.at(TokenType.EOF)) throw parser.error("unexpected '" + parser.peek().text + "'");
         return program;
     }
@@ -148,33 +153,45 @@ public final class MolangParser {
 
     // ------------------------------------------------------------------ grammar
 
-    private MolangExpression program() {
+    private MolangExpression program(boolean root) {
         List<MolangExpression> statements = new ArrayList<>();
-        List<Boolean> returns = new ArrayList<>();
         while (!at(TokenType.EOF) && !atOp("}")) {
             if (acceptOp(";")) continue;
-            boolean isReturn = false;
-            if (at(TokenType.IDENT) && peek().text.equals("return")) {
-                next();
-                isReturn = true;
-            }
-            statements.add(expression(0));
-            returns.add(isReturn);
+            statements.add(statement());
             if (!acceptOp(";")) break;
         }
         if (statements.isEmpty()) return MolangExpression.ZERO;
-        if (statements.size() == 1) return statements.getFirst();
+        if (statements.size() == 1 && (!root || !usesFlowControl)) return statements.getFirst();
         MolangExpression[] body = statements.toArray(MolangExpression[]::new);
-        boolean[] ret = new boolean[body.length];
-        for (int i = 0; i < ret.length; i++) ret[i] = returns.get(i);
+        if (root && usesFlowControl) {
+            return ctx -> {
+                ctx.resetFlow();
+                double last = 0;
+                for (MolangExpression stmt : body) {
+                    last = stmt.evaluate(ctx);
+                    if (ctx.returning) {
+                        double rv = ctx.returnValue;
+                        ctx.resetFlow();
+                        return rv;
+                    }
+                    if (ctx.breaking || ctx.continuing) break;
+                }
+                ctx.resetFlow();
+                return last;
+            };
+        }
         return ctx -> {
             double last = 0;
-            for (int i = 0; i < body.length; i++) {
-                last = body[i].evaluate(ctx);
-                if (ret[i]) return last;
+            for (MolangExpression stmt : body) {
+                last = stmt.evaluate(ctx);
+                if (ctx.returning || ctx.breaking || ctx.continuing) return last;
             }
             return last;
         };
+    }
+
+    private MolangExpression statement() {
+        return expression(0);
     }
 
     private static final int PREC_ASSIGN = 1, PREC_TERNARY = 2, PREC_COALESCE = 3, PREC_OR = 4, PREC_AND = 5,
@@ -229,6 +246,13 @@ public final class MolangParser {
                     if (left.slot >= 0) {
                         int slot = left.slot;
                         left = new Node(ctx -> ctx.isSet(slot) ? ctx.get(slot) : fallback.evaluate(ctx));
+                    } else if (left.queryName != null) {
+                        String qn = left.queryName;
+                        MolangExpression[] qa = left.queryArgs;
+                        left = new Node(ctx -> {
+                            double v = evalQueryRaw(ctx, qn, qa);
+                            return Double.isNaN(v) ? fallback.evaluate(ctx) : v;
+                        });
                     } else if (left.unknown) {
                         left = new Node(fallback);
                     }
@@ -267,15 +291,23 @@ public final class MolangParser {
         final MolangExpression expr;
         final int slot;
         final boolean unknown;
+        final String queryName;
+        final MolangExpression[] queryArgs;
 
         Node(MolangExpression expr) {
-            this(expr, -1, false);
+            this(expr, -1, false, null, null);
         }
 
         Node(MolangExpression expr, int slot, boolean unknown) {
+            this(expr, slot, unknown, null, null);
+        }
+
+        Node(MolangExpression expr, int slot, boolean unknown, String queryName, MolangExpression[] queryArgs) {
             this.expr = expr;
             this.slot = slot;
             this.unknown = unknown;
+            this.queryName = queryName;
+            this.queryArgs = queryArgs;
         }
     }
 
@@ -307,7 +339,6 @@ public final class MolangParser {
             case NUMBER:
                 return new Node(MolangExpression.constant(t.number));
             case STRING:
-                // Strings only appear in comparisons against queries we do not implement.
                 return new Node(MolangExpression.ZERO);
             case OP:
                 if (t.text.equals("(")) {
@@ -316,7 +347,7 @@ public final class MolangParser {
                     return new Node(inner);
                 }
                 if (t.text.equals("{")) {
-                    MolangExpression block = program();
+                    MolangExpression block = program(false);
                     expectOp("}");
                     return new Node(block);
                 }
@@ -336,6 +367,54 @@ public final class MolangParser {
                 return new Node(MolangExpression.ONE);
             case "false":
                 return new Node(MolangExpression.ZERO);
+            case "return": {
+                usesFlowControl = true;
+                MolangExpression val = expression(0);
+                return new Node(ctx -> {
+                    double v = val.evaluate(ctx);
+                    ctx.returning = true;
+                    ctx.returnValue = v;
+                    return v;
+                });
+            }
+            case "break": {
+                usesFlowControl = true;
+                return new Node(ctx -> {
+                    ctx.breaking = true;
+                    return 0;
+                });
+            }
+            case "continue": {
+                usesFlowControl = true;
+                return new Node(ctx -> {
+                    ctx.continuing = true;
+                    return 0;
+                });
+            }
+            case "loop": {
+                usesFlowControl = true;
+                expectOp("(");
+                MolangExpression countExpr = expression(0);
+                expectOp(",");
+                MolangExpression bodyExpr = statement();
+                expectOp(")");
+                return new Node(ctx -> {
+                    int n = (int) Math.min(MAX_LOOP_ITERATIONS, Math.max(0, Math.floor(countExpr.evaluate(ctx))));
+                    double last = 0;
+                    for (int i = 0; i < n; i++) {
+                        last = bodyExpr.evaluate(ctx);
+                        if (ctx.returning) return ctx.returnValue;
+                        if (ctx.breaking) {
+                            ctx.breaking = false;
+                            break;
+                        }
+                        if (ctx.continuing) {
+                            ctx.continuing = false;
+                        }
+                    }
+                    return last;
+                });
+            }
             default:
                 break;
         }
@@ -366,13 +445,28 @@ public final class MolangParser {
                 return new Node(fn);
             }
             case "query", "q" -> {
-                warnings.accept("Unsupported query '" + name + "' (evaluates to 0) in: " + source);
-                return new Node(MolangExpression.ZERO, -1, true);
+                boolean builtIn = MolangContext.isBuiltInQuery(member);
+                if (!builtIn) {
+                    warnings.accept("Unsupported query '" + name + "' (evaluates to 0) in: " + source);
+                }
+                MolangExpression[] argArr = args == null || args.isEmpty() ? null : args.toArray(MolangExpression[]::new);
+                MolangExpression expr = ctx -> {
+                    double v = evalQueryRaw(ctx, member, argArr);
+                    return Double.isNaN(v) ? 0 : v;
+                };
+                return new Node(expr, -1, !builtIn, member, argArr);
             }
             default -> {
                 warnings.accept("Unknown identifier '" + name + "' (evaluates to 0) in: " + source);
                 return new Node(MolangExpression.ZERO, -1, true);
             }
         }
+    }
+
+    private static double evalQueryRaw(MolangContext ctx, String name, MolangExpression[] args) {
+        if (args == null) return ctx.resolveQuery(name, EMPTY_ARGS);
+        double[] evaluated = new double[args.length];
+        for (int i = 0; i < args.length; i++) evaluated[i] = args[i].evaluate(ctx);
+        return ctx.resolveQuery(name, evaluated);
     }
 }

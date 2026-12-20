@@ -120,8 +120,55 @@ class MolangTest {
     void unknownIdentifiersWarnInsteadOfFailing() {
         assertEquals(0, eval("Mth.random(1, 1.4)"));
         assertEquals(0, eval("math.not_a_function(1)"));
-        assertEquals(0, eval("query.anim_time"));
+        assertEquals(0, eval("query.not_a_real_query"));
         assertEquals(3, warnings.size(), warnings.toString());
+    }
+
+    @Test
+    void builtInAndCustomQueries() {
+        MolangContext ctx = new MolangContext(vars);
+        ctx.setEmitter(MolangVariables.EMITTER_AGE, 2.5);
+        ctx.setDeltaTime(0.05);
+        ctx.setMotionQueries(3.0, -1.5, true, false);
+        assertEquals(2.5, eval("query.anim_time", ctx), 1e-9);
+        assertEquals(2.5, eval("q.life_time", ctx), 1e-9);
+        assertEquals(0.05, eval("q.delta_time", ctx), 1e-9);
+        assertEquals(3.0, eval("q.ground_speed", ctx), 1e-9);
+        assertEquals(-1.5, eval("q.vertical_speed", ctx), 1e-9);
+        assertEquals(1.0, eval("q.is_in_water", ctx), 1e-9);
+        assertEquals(0.0, eval("q.is_on_ground", ctx), 1e-9);
+        assertTrue(warnings.isEmpty(), "built-in queries must not warn: " + warnings);
+
+        ctx.setQueryResolver((name, args) -> name.equals("custom_power") ? (args.length > 0 ? args[0] * 10 : 42) : Double.NaN);
+        assertEquals(42, eval("q.custom_power", ctx), 1e-9);
+        assertEquals(70, eval("q.custom_power(7)", ctx), 1e-9);
+        assertEquals(99, eval("q.missing_query ?? 99", ctx), 1e-9);
+    }
+
+    @Test
+    void loopsBreakContinueAndReturn() {
+        MolangContext ctx = new MolangContext(vars);
+        assertEquals(15, eval("t.sum = 0; t.i = 0; loop(5, { t.i = t.i + 1; t.sum = t.sum + t.i; }); return t.sum;", ctx), 1e-9);
+        assertEquals(6, eval("t.sum = 0; t.i = 0; loop(10, { t.i = t.i + 1; t.i > 3 ? break; t.sum = t.sum + t.i; }); return t.sum;", ctx), 1e-9);
+        assertEquals(12, eval("t.sum = 0; t.i = 0; loop(5, { t.i = t.i + 1; t.i == 3 ? continue; t.sum = t.sum + t.i; }); return t.sum;", ctx), 1e-9);
+        assertEquals(42, eval("t.i = 0; loop(5, { t.i = t.i + 1; t.i == 2 ? return 42; }); return 0;", ctx), 1e-9);
+    }
+
+    @Test
+    void allBedrockEasingsAndTan() {
+        assertEquals(1.0, eval("math.tan(45)"), 1e-9);
+        String[] families = {"quad", "cubic", "quart", "quint", "sine", "expo", "circ", "back", "elastic", "bounce"};
+        String[] modes = {"in", "out", "in_out"};
+        for (String fam : families) {
+            for (String mode : modes) {
+                String fn = "math.ease_" + mode + "_" + fam;
+                assertEquals(10.0, eval(fn + "(10, 20, 0)"), 1e-6, fn + " at t=0");
+                assertEquals(20.0, eval(fn + "(10, 20, 1)"), 1e-6, fn + " at t=1");
+                double mid = eval(fn + "(10, 20, 0.5)");
+                assertTrue(Double.isFinite(mid), fn + " at t=0.5 finite");
+            }
+        }
+        assertTrue(warnings.isEmpty(), warnings.toString());
     }
 
     @Test

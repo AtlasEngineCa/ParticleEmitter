@@ -417,4 +417,47 @@ class EmitterTest {
         assertEquals(1, s.refreshTicks());
         assertEquals(1, s.maxPacketsPerTick());
     }
+
+    @Test
+    void particleEffectsRuntimePlaysTicksCompletesAndStopsInInstance() {
+        net.minestom.server.MinecraftServer.init();
+        try {
+            var instance = net.minestom.server.MinecraftServer.getInstanceManager().createInstanceContainer();
+            ParticleEffects fx = new ParticleEffects(null);
+            ParticleEffect e = effect("""
+                    "minecraft:emitter_rate_instant": {"num_particles": 4},
+                    "minecraft:emitter_lifetime_once": {"active_time": 0},
+                    "minecraft:particle_lifetime_expression": {"max_lifetime": 0.2}
+                    """, "\"minestom\": {\"particle\": \"text_display\"}");
+            fx.register("burst", e);
+
+            var completed = new java.util.concurrent.atomic.AtomicBoolean();
+            EffectHandle handle = fx.play("burst", instance, new net.minestom.server.coordinate.Pos(0, 64, 0),
+                    PlayOptions.create().onComplete(() -> completed.set(true)));
+            fx.tick();
+            assertTrue(handle.isAlive(), "effect must stay alive on first tick in a real instance");
+            assertEquals(4, handle.aliveParticles());
+            assertFalse(completed.get());
+
+            for (int i = 0; i < 6; i++) fx.tick();
+            assertFalse(handle.isAlive(), "effect finishes after particle lifetime");
+            assertTrue(completed.get(), "onComplete callback must fire on finish");
+            assertEquals(0, fx.activeCount());
+
+            // Test stopInInstance
+            EffectHandle loop = fx.play(effect("""
+                    "minecraft:emitter_rate_steady": {"spawn_rate": 10, "max_particles": 20},
+                    "minecraft:emitter_lifetime_looping": {"active_time": 10},
+                    "minecraft:particle_lifetime_expression": {"max_lifetime": 2}
+                    """), instance, new net.minestom.server.coordinate.Pos(0, 64, 0), PlayOptions.create());
+            fx.tick();
+            assertTrue(loop.isAlive());
+            fx.stopInInstance(instance);
+            fx.tick();
+            assertFalse(loop.isAlive());
+            assertEquals(0, fx.activeCount());
+        } finally {
+            net.minestom.server.MinecraftServer.stopCleanly();
+        }
+    }
 }
