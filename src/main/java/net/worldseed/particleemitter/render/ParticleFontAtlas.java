@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import net.kyori.adventure.key.Key;
 import net.worldseed.particleemitter.effect.ParticleBillboard;
 import net.worldseed.particleemitter.effect.ParticleEffect;
+import net.worldseed.particleemitter.molang.MolangExpression;
 import org.jetbrains.annotations.Nullable;
 
 import javax.imageio.ImageIO;
@@ -134,14 +135,9 @@ public final class ParticleFontAtlas {
 
     /** Writes the font JSON and all cropped sprite PNGs into a Minecraft resource pack root directory. */
     public void writeResourcePack(Path resourcePackRoot) throws IOException {
-        Path fontPath = resourcePackRoot.resolve("assets")
-                .resolve(fontKey.namespace())
-                .resolve("font")
-                .resolve(fontKey.value() + ".json");
-        Path texDir = resourcePackRoot.resolve("assets")
-                .resolve(fontKey.namespace())
-                .resolve("textures")
-                .resolve("particle");
+        Path assets = resourcePackRoot.resolve("assets").resolve(fontKey.namespace());
+        Path fontPath = assets.resolve("font").resolve(fontKey.value() + ".json");
+        Path texDir = assets.resolve("textures").resolve("particle");
         Files.createDirectories(fontPath.getParent());
         Files.createDirectories(texDir);
         Files.writeString(fontPath, GSON.toJson(buildFontJson()), StandardCharsets.UTF_8);
@@ -270,42 +266,37 @@ public final class ParticleFontAtlas {
             String texKey = normalizeTextureKey(effect.renderParameters().texture());
             ParticleBillboard.UvSpec uv = effect.billboard().uv();
             List<Glyph> frames = new ArrayList<>();
-
-            if (uv == null) {
-                frames.add(registerCrop(texKey, img, 0, 0, img.getWidth(), img.getHeight()));
-            } else {
-                double sx = img.getWidth() / (double) Math.max(1, uv.textureWidth());
-                double sy = img.getHeight() / (double) Math.max(1, uv.textureHeight());
-                if (uv.flipbook() != null) {
-                    ParticleBillboard.FlipbookUv fb = uv.flipbook();
-                    double baseU = fb.baseU().isConstant() ? fb.baseU().evaluate(null) : 0;
-                    double baseV = fb.baseV().isConstant() ? fb.baseV().evaluate(null) : 0;
-                    int count = fb.staticFrameCount();
-                    for (int f = 0; f < count; f++) {
-                        int x = clampCoord((int) Math.round((baseU + fb.stepU() * f) * sx), 0, img.getWidth() - 1);
-                        int y = clampCoord((int) Math.round((baseV + fb.stepV() * f) * sy), 0, img.getHeight() - 1);
-                        int w = clampSize((int) Math.round(fb.sizeU() * sx), img.getWidth() - x);
-                        int h = clampSize((int) Math.round(fb.sizeV() * sy), img.getHeight() - y);
-                        frames.add(registerCrop(texKey + ":" + x + "," + y + "," + w + "," + h, img, x, y, w, h));
-                    }
-                } else if (uv.staticUv() != null) {
-                    ParticleBillboard.StaticUv su = uv.staticUv();
-                    double u0 = su.u().isConstant() ? su.u().evaluate(null) : 0;
-                    double v0 = su.v().isConstant() ? su.v().evaluate(null) : 0;
-                    double uw = su.sizeU().isConstant() ? su.sizeU().evaluate(null) : uv.textureWidth();
-                    double vh = su.sizeV().isConstant() ? su.sizeV().evaluate(null) : uv.textureHeight();
-                    int x = clampCoord((int) Math.round(u0 * sx), 0, img.getWidth() - 1);
-                    int y = clampCoord((int) Math.round(v0 * sy), 0, img.getHeight() - 1);
-                    int w = clampSize((int) Math.round(uw * sx), img.getWidth() - x);
-                    int h = clampSize((int) Math.round(vh * sy), img.getHeight() - y);
-                    frames.add(registerCrop(texKey + ":" + x + "," + y + "," + w + "," + h, img, x, y, w, h));
-                } else {
-                    frames.add(registerCrop(texKey, img, 0, 0, img.getWidth(), img.getHeight()));
+            if (uv != null && uv.flipbook() != null) {
+                ParticleBillboard.FlipbookUv fb = uv.flipbook();
+                double u = constant(fb.baseU(), 0), v = constant(fb.baseV(), 0);
+                for (int f = 0; f < fb.staticFrameCount(); f++) {
+                    frames.add(registerUv(texKey, img, uv, u + fb.stepU() * f, v + fb.stepV() * f, fb.sizeU(), fb.sizeV()));
                 }
+            } else if (uv != null && uv.staticUv() != null) {
+                ParticleBillboard.StaticUv st = uv.staticUv();
+                frames.add(registerUv(texKey, img, uv, constant(st.u(), 0), constant(st.v(), 0),
+                        constant(st.sizeU(), uv.textureWidth()), constant(st.sizeV(), uv.textureHeight())));
+            } else {
+                frames.add(registerCrop(texKey, img, 0, 0, img.getWidth(), img.getHeight()));
             }
-
             entries.put(effect.identifier(), new SpriteEntry(effect.identifier(), frames));
             return this;
+        }
+
+        /** Registers a region given in the effect's texture units, which need not be the image's pixels. */
+        private Glyph registerUv(String texKey, BufferedImage img, ParticleBillboard.UvSpec uv,
+                                 double u, double v, double sizeU, double sizeV) throws IOException {
+            double sx = img.getWidth() / (double) Math.max(1, uv.textureWidth());
+            double sy = img.getHeight() / (double) Math.max(1, uv.textureHeight());
+            int x = Math.clamp(Math.round(u * sx), 0, img.getWidth() - 1);
+            int y = Math.clamp(Math.round(v * sy), 0, img.getHeight() - 1);
+            int w = Math.clamp(Math.round(sizeU * sx), 1, img.getWidth() - x);
+            int h = Math.clamp(Math.round(sizeV * sy), 1, img.getHeight() - y);
+            return registerCrop(texKey + ":" + x + "," + y + "," + w + "," + h, img, x, y, w, h);
+        }
+
+        private static double constant(MolangExpression e, double fallback) {
+            return e.isConstant() ? e.evaluate(null) : fallback;
         }
 
         private Glyph registerCrop(String dedupKey, BufferedImage img, int x, int y, int w, int h) throws IOException {
@@ -329,7 +320,7 @@ public final class ParticleFontAtlas {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ImageIO.write(cropped, "png", out);
             spritePngs.put(file, out.toByteArray());
-            Glyph glyph = new Glyph(cp, file, h == 0 ? 1.0 : (double) w / h);
+            Glyph glyph = new Glyph(cp, file, (double) w / h);
             dedup.put(dedupKey, glyph);
             return glyph;
         }
@@ -342,14 +333,6 @@ public final class ParticleFontAtlas {
             BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes));
             if (img == null) throw new IOException("Could not decode PNG for particle sprite '" + label + "'");
             return img;
-        }
-
-        private static int clampCoord(int v, int lo, int hi) {
-            return Math.max(lo, Math.min(hi, v));
-        }
-
-        private static int clampSize(int v, int max) {
-            return Math.max(1, Math.min(max, v));
         }
     }
 }

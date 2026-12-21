@@ -82,8 +82,7 @@ public final class PlayOptions {
     }
 
     public PlayOptions color(int rgb) {
-        this.color = new double[]{((rgb >> 16) & 0xFF) / 255.0, ((rgb >> 8) & 0xFF) / 255.0, (rgb & 0xFF) / 255.0, 1.0};
-        return this;
+        return color(rgb, 1.0);
     }
 
     public PlayOptions color(int rgb, double alpha) {

@@ -14,6 +14,7 @@ import net.minestom.server.instance.Instance;
 import net.minestom.server.network.packet.server.CachedPacket;
 import net.minestom.server.network.packet.server.SendablePacket;
 import net.minestom.server.network.packet.server.ServerPacket;
+import net.minestom.server.network.packet.server.play.ParticlePacket;
 import net.minestom.server.timer.Scheduler;
 import net.minestom.server.timer.Task;
 import net.minestom.server.timer.TaskSchedule;
@@ -22,6 +23,7 @@ import net.worldseed.particleemitter.effect.ParticleEvent;
 import net.worldseed.particleemitter.effect.RenderSettings;
 import net.worldseed.particleemitter.molang.MolangContext;
 import net.worldseed.particleemitter.molang.MolangExpression;
+import net.worldseed.particleemitter.molang.MolangVariables;
 import net.worldseed.particleemitter.render.ParticleBackend;
 import net.worldseed.particleemitter.render.ParticleFontAtlas;
 import org.jetbrains.annotations.Nullable;
@@ -31,11 +33,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SplittableRandom;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
@@ -148,7 +152,7 @@ public final class ParticleEffects implements AutoCloseable {
 
     /** Loads every {@code *.particle.json} (or {@code *.json}) in a directory; registers by filename stem and identifier. */
     public Map<String, ParticleEffect> loadDirectory(Path directory) throws IOException {
-        Map<String, ParticleEffect> loaded = new java.util.TreeMap<>();
+        Map<String, ParticleEffect> loaded = new TreeMap<>();
         try (Stream<Path> files = Files.list(directory)) {
             for (Path file : files.filter(f -> Files.isRegularFile(f) && f.toString().endsWith(".json")).sorted().toList()) {
                 String name = file.getFileName().toString();
@@ -209,7 +213,7 @@ public final class ParticleEffects implements AutoCloseable {
                 options.maxPacketsPerTick > 0 ? options.maxPacketsPerTick : base.maxPacketsPerTick(),
                 options.maxParticles > 0 ? options.maxParticles : base.maxAlive(),
                 options.viewDistance > 0 ? options.viewDistance : base.viewDistance(), base.altParticle());
-        Map<String, Double> vars = new java.util.HashMap<>(options.variables);
+        Map<String, Double> vars = new HashMap<>(options.variables);
         double yaw = !Double.isNaN(options.yaw) ? options.yaw
                 : vars.containsKey("yaw") ? vars.get("yaw") : vars.getOrDefault("variable.yaw", 0.0);
         double pitch = !Double.isNaN(options.pitch) ? options.pitch : 0.0;
@@ -350,26 +354,23 @@ public final class ParticleEffects implements AutoCloseable {
         boolean tick(List<SendablePacket> packets, List<SendablePacket> syncBuffer) {
             Consumer<Running> command;
             while ((command = commands.poll()) != null) command.accept(this);
-            if (stopped || emitter.isFinished()) {
+            boolean timedOut = timeoutTicks > 0 && age >= timeoutTicks;
+            if (stopped || timedOut || emitter.isFinished() || !advance(packets, syncBuffer) || emitter.isFinished()) {
                 cleanupViewers(syncBuffer);
                 return false;
             }
-            if (timeoutTicks > 0 && age >= timeoutTicks) {
-                emitter.stop();
-                cleanupViewers(syncBuffer);
-                return false;
-            }
+            return true;
+        }
 
+        /** @return false if the anchor is gone */
+        private boolean advance(List<SendablePacket> packets, List<SendablePacket> syncBuffer) {
             Instance instance = anchor.instance();
             Point pos = anchor instanceof EffectAnchor.Fixed && manualPosition != null ? manualPosition : anchor.position();
-            if (instance == null || pos == null) {
-                emitter.stop();
-                cleanupViewers(syncBuffer);
-                return false;
-            }
+            if (instance == null || pos == null) return false;
 
             if (lastInstance != instance) {
-                if (lastInstance != null) detachViewers(syncBuffer);
+                detachViewers(syncedViewers, syncBuffer);
+                syncedViewers.clear();
                 lastInstance = instance;
                 emitter.setCollisionWorld(CollisionWorld.of(instance));
             }
@@ -384,99 +385,59 @@ public final class ParticleEffects implements AutoCloseable {
                     Double.isNaN(anchorPitch) ? pitch : anchorPitch);
             emitter.tickPackets(packets);
             age++;
+            sendToViewers(instance, pos, packets, syncBuffer);
+            return true;
+        }
 
-            // Reconcile viewers in range (handles late-joiners and out-of-range cleanup for TextDisplay particles)
+        private void sendToViewers(Instance instance, Point pos, List<SendablePacket> packets, List<SendablePacket> syncBuffer) {
             double range = emitter.settings().viewDistance();
-            double range2 = range * range;
             Set<Player> inRange = new HashSet<>();
             for (Player player : instance.getPlayers()) {
-                if (player.getPosition().distanceSquared(pos) <= range2
+                if (player.getPosition().distanceSquared(pos) <= range * range
                         && (viewerFilter == null || viewerFilter.test(player))) {
                     inRange.add(player);
                 }
             }
 
-            // Remove viewers that left range or disconnected
-            if (!syncedViewers.isEmpty()) {
-                List<Player> departed = null;
-                for (Player prev : syncedViewers) {
-                    if (!inRange.contains(prev)) {
-                        if (departed == null) departed = new ArrayList<>();
-                        departed.add(prev);
-                    }
-                }
-                if (departed != null) {
-                    syncBuffer.clear();
-                    emitter.writeViewerLeavePackets(syncBuffer);
-                    for (Player p : departed) {
-                        syncedViewers.remove(p);
-                        if (!syncBuffer.isEmpty() && p.isOnline()) p.sendPackets(syncBuffer);
-                    }
-                }
-            }
+            List<Player> departed = syncedViewers.stream().filter(p -> !inRange.contains(p)).toList();
+            detachViewers(departed, syncBuffer);
+            departed.forEach(syncedViewers::remove);
+            send(syncedViewers, packets);
 
-            // Deliver tick packets to continuing viewers, and full join state to newly entered viewers
-            List<Player> joined = null;
+            List<Player> joined = inRange.stream().filter(p -> !syncedViewers.contains(p)).toList();
+            if (joined.isEmpty()) return;
+            // Live TextDisplay particles come as they are now, which includes what this tick did to them.
+            syncBuffer.clear();
+            emitter.writeViewerJoinPackets(syncBuffer);
+            for (SendablePacket packet : packets) {
+                if (packet instanceof ParticlePacket) syncBuffer.add(packet);
+            }
+            send(joined, syncBuffer);
+            syncedViewers.addAll(joined);
+        }
+
+        private static void send(Collection<Player> players, List<SendablePacket> packets) {
+            if (packets.isEmpty()) return;
             // Encoded once, however many players see it.
-            List<SendablePacket> shared = syncedViewers.size() > 1 ? shared(packets) : packets;
-            for (Player p : inRange) {
-                if (syncedViewers.contains(p)) {
-                    if (!packets.isEmpty()) p.sendPackets(shared);
-                } else {
-                    if (joined == null) joined = new ArrayList<>();
-                    joined.add(p);
-                }
+            List<SendablePacket> shared = players.size() < 2 ? packets : packets.stream()
+                    .map(packet -> packet instanceof ServerPacket plain ? new CachedPacket(plain) : packet).toList();
+            for (Player player : players) {
+                if (player.isOnline()) player.sendPackets(shared);
             }
-            if (joined != null) {
-                syncBuffer.clear();
-                emitter.writeViewerJoinPackets(syncBuffer);
-                for (SendablePacket pkt : packets) {
-                    if (pkt instanceof net.minestom.server.network.packet.server.play.ParticlePacket) {
-                        syncBuffer.add(pkt);
-                    }
-                }
-                List<SendablePacket> join = joined.size() > 1 ? shared(syncBuffer) : syncBuffer;
-                for (Player p : joined) {
-                    syncedViewers.add(p);
-                    if (!join.isEmpty()) p.sendPackets(join);
-                }
-            }
-
-            if (emitter.isFinished()) {
-                cleanupViewers(syncBuffer);
-                return false;
-            }
-            return true;
         }
 
-        private static List<SendablePacket> shared(List<SendablePacket> packets) {
-            List<SendablePacket> out = new ArrayList<>(packets.size());
-            for (SendablePacket packet : packets) out.add(packet instanceof ServerPacket plain ? new CachedPacket(plain) : packet);
-            return out;
-        }
-
-        void detachViewers(List<SendablePacket> syncBuffer) {
-            if (!syncedViewers.isEmpty()) {
-                syncBuffer.clear();
-                emitter.writeViewerLeavePackets(syncBuffer);
-                if (!syncBuffer.isEmpty()) {
-                    for (Player p : syncedViewers) {
-                        if (p.isOnline()) p.sendPackets(syncBuffer);
-                    }
-                }
-                syncedViewers.clear();
-            }
+        private void detachViewers(Collection<Player> viewers, List<SendablePacket> syncBuffer) {
+            if (viewers.isEmpty()) return;
+            syncBuffer.clear();
+            emitter.writeViewerLeavePackets(syncBuffer);
+            send(viewers, syncBuffer);
         }
 
         void cleanupViewers(List<SendablePacket> syncBuffer) {
             emitter.stop();
             syncBuffer.clear();
             emitter.flushDestroyedDisplays(syncBuffer);
-            if (!syncBuffer.isEmpty() && !syncedViewers.isEmpty()) {
-                for (Player p : syncedViewers) {
-                    if (p.isOnline()) p.sendPackets(syncBuffer);
-                }
-            }
+            send(syncedViewers, syncBuffer);
             syncedViewers.clear();
         }
 
@@ -508,13 +469,11 @@ public final class ParticleEffects implements AutoCloseable {
             ParticleEffect child = runtime.get(effectId);
             if (child == null) return;
             PlayOptions opts = PlayOptions.create().yaw(yawDeg).viewerFilter(viewerFilter);
-            if (preEffect != null) {
-                preEffect.evaluate(sourceCtx);
-            }
+            if (preEffect != null) preEffect.evaluate(sourceCtx);
             // Forward non-built-in user variables from source context if referenced by child
             for (var entry : child.variables().names().entrySet()) {
                 String varName = entry.getKey();
-                if (!net.worldseed.particleemitter.molang.MolangVariables.isBuiltIn(varName)) {
+                if (!MolangVariables.isBuiltIn(varName)) {
                     int srcSlot = sourceCtx.variables().find(varName);
                     if (srcSlot >= 0 && sourceCtx.isSet(srcSlot)) {
                         opts.variable(varName, sourceCtx.get(srcSlot));

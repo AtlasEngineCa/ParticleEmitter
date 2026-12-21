@@ -2,6 +2,7 @@ package net.worldseed.particleemitter.render;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextColor;
+import net.minestom.server.color.Color;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.EntityType;
@@ -28,17 +29,15 @@ import java.util.UUID;
  * Renders particles with full Snowstorm appearance parity: custom font-atlas bitmap sprites and
  * flipbook frames (or a zero-resource-pack solid RGBA quad when no atlas entry is present),
  * arbitrary RGBA tinting & alpha fade, non-uniform 2D sizing, centered 2D spin & 3D directional /
- * emitter-plane orientation, world vs full-bright lighting, and smooth client-side transformation
- * interpolation.
+ * emitter-plane orientation, world vs full-bright lighting, and client-side interpolation of position
+ * and appearance.
  */
 public final class TextDisplayRenderer {
     /** 1 font pixel = 1/40 block at scale 1. */
     private static final double BLOCKS_PER_FONT_PX = 0.025;
-    /** Default space background dimensions in blocks at scale 1 (6px wide, 10px tall). */
+    /** The background of a single space, in blocks at scale 1 (6 px wide, 10 px tall). */
     private static final double SPACE_WIDTH_BLOCKS = 6.0 * BLOCKS_PER_FONT_PX;
     private static final double SPACE_HEIGHT_BLOCKS = 10.0 * BLOCKS_PER_FONT_PX;
-    private static final double SPACE_CENTER_X = -0.5 * BLOCKS_PER_FONT_PX;
-    private static final double SPACE_CENTER_Y = 5.0 * BLOCKS_PER_FONT_PX;
     /** Minecraft TextDisplay treats text_opacity < 26 strangely (forces opaque when <= 3); clamp visible opacity to 26..255. */
     public static final int MIN_VISIBLE_TEXT_OPACITY = 26;
     private static final int FULL_BRIGHT = (15 << 4) | (15 << 20);
@@ -101,7 +100,54 @@ public final class TextDisplayRenderer {
     /** What a particle looks like, as metadata: the entries that can change from one step to the next. */
     public static Map<Integer, Metadata.Entry<?>> appearance(ParticleVisual v) {
         Map<Integer, Metadata.Entry<?>> entries = new LinkedHashMap<>();
-        putTransformAndAppearance(entries, v);
+        boolean customGlyph = v.atlas() != null && v.glyph() != null;
+        double fullW = Math.max(0.0, v.halfWidth() * 2.0);
+        double fullH = Math.max(0.0, v.halfHeight() * 2.0);
+
+        // Size and centre of the unscaled glyph; the text is drawn half a pixel left of its origin.
+        double width = SPACE_WIDTH_BLOCKS, height = SPACE_HEIGHT_BLOCKS;
+        if (customGlyph) {
+            height = v.atlas().glyphHeight() * BLOCKS_PER_FONT_PX;
+            width = height * v.glyph().aspectRatio();
+        }
+        double sx = width > 0 ? fullW / width : 0;
+        double sy = height > 0 ? fullH / height : 0;
+        double cx = -0.5 * BLOCKS_PER_FONT_PX, cy = 0.5 * height;
+
+        float[] quat = computeRotation(v.facingMode(), v.spinDegrees(), v.dirX(), v.dirY(), v.dirZ(), v.emitterYawDegrees());
+
+        // Shift translation so the visual center (cx*sx, cy*sy, 0) lands at (relX, relY, relZ) under any rotation/scale.
+        double[] center = rotateByQuat(quat, cx * sx, cy * sy, 0);
+        Vec translation = new Vec(v.relX() - center[0], v.relY() - center[1], v.relZ() - center[2]);
+
+        entries.put(MetadataDef.Display.TRANSLATION.index(), Metadata.Vector3(translation));
+        entries.put(MetadataDef.Display.SCALE.index(), Metadata.Vector3(new Vec(sx, sy, 1.0)));
+        entries.put(MetadataDef.Display.ROTATION_LEFT.index(), Metadata.Quaternion(quat));
+
+        Color color = ParticleBackend.color(v.r(), v.g(), v.b());
+        double alpha = Double.isFinite(v.a()) ? Math.clamp(v.a(), 0, 1) : 0;
+
+        if (customGlyph) {
+            entries.put(MetadataDef.TextDisplay.BACKGROUND_COLOR.index(), Metadata.VarInt(0));
+            if (alpha <= 0.02) {
+                entries.put(MetadataDef.TextDisplay.TEXT.index(), Metadata.Component(Component.empty()));
+                entries.put(MetadataDef.TextDisplay.TEXT_OPACITY.index(), Metadata.Byte((byte) MIN_VISIBLE_TEXT_OPACITY));
+            } else {
+                int op = Math.max(MIN_VISIBLE_TEXT_OPACITY, (int) Math.round(alpha * 255.0));
+                Component text = Component.text(v.glyph().asString())
+                        .font(v.atlas().fontKey())
+                        .color(TextColor.color(color));
+                entries.put(MetadataDef.TextDisplay.TEXT.index(), Metadata.Component(text));
+                entries.put(MetadataDef.TextDisplay.TEXT_OPACITY.index(), Metadata.Byte((byte) op));
+            }
+        } else {
+            // Zero-resource-pack mode: solid RGBA quad via TextDisplay background box on a single space.
+            int aByte = (int) Math.round(alpha * 255.0);
+            int argb = (aByte << 24) | color.asRGB();
+            entries.put(MetadataDef.TextDisplay.BACKGROUND_COLOR.index(), Metadata.VarInt(argb));
+            entries.put(MetadataDef.TextDisplay.TEXT.index(), Metadata.Component(aByte == 0 ? Component.empty() : Component.text(" ")));
+            entries.put(MetadataDef.TextDisplay.TEXT_OPACITY.index(), Metadata.Byte((byte) 4));
+        }
         return entries;
     }
 
@@ -140,69 +186,6 @@ public final class TextDisplayRenderer {
         return new EntityPositionSyncPacket(entityId, new PositionPath.Linear(new Pos(x, y, z)), 0f, 0f, 0f, false);
     }
 
-    private static void putTransformAndAppearance(Map<Integer, Metadata.Entry<?>> entries, ParticleVisual v) {
-        boolean customGlyph = v.atlas() != null && v.glyph() != null;
-        double fullW = Math.max(0.0, v.halfWidth() * 2.0);
-        double fullH = Math.max(0.0, v.halfHeight() * 2.0);
-
-        double sx, sy, cx, cy;
-        if (customGlyph) {
-            double glyphH = v.atlas().glyphHeight() * BLOCKS_PER_FONT_PX;
-            double glyphW = glyphH * v.glyph().aspectRatio();
-            sx = glyphW > 0 ? fullW / glyphW : 0;
-            sy = glyphH > 0 ? fullH / glyphH : 0;
-            cx = -0.5 * BLOCKS_PER_FONT_PX;
-            cy = 0.5 * glyphH;
-        } else {
-            sx = fullW / SPACE_WIDTH_BLOCKS;
-            sy = fullH / SPACE_HEIGHT_BLOCKS;
-            cx = SPACE_CENTER_X;
-            cy = SPACE_CENTER_Y;
-        }
-
-        float[] quat = computeRotation(v.facingMode(), v.spinDegrees(), v.dirX(), v.dirY(), v.dirZ(), v.emitterYawDegrees());
-
-        // Shift translation so the visual center (cx*sx, cy*sy, 0) lands at (relX, relY, relZ) under any rotation/scale.
-        double[] centerRotated = rotateByQuat(quat, cx * sx, cy * sy, 0);
-        Vec translation = new Vec(
-                v.relX() - centerRotated[0],
-                v.relY() - centerRotated[1],
-                v.relZ() - centerRotated[2]
-        );
-        Vec scale = new Vec(sx, sy, 1.0);
-
-        entries.put(MetadataDef.Display.TRANSLATION.index(), Metadata.Vector3(translation));
-        entries.put(MetadataDef.Display.SCALE.index(), Metadata.Vector3(scale));
-        entries.put(MetadataDef.Display.ROTATION_LEFT.index(), Metadata.Quaternion(quat));
-
-        int rByte = channel(v.r());
-        int gByte = channel(v.g());
-        int bByte = channel(v.b());
-        double alpha = clamp01(v.a());
-
-        if (customGlyph) {
-            entries.put(MetadataDef.TextDisplay.BACKGROUND_COLOR.index(), Metadata.VarInt(0));
-            if (alpha <= 0.02) {
-                entries.put(MetadataDef.TextDisplay.TEXT.index(), Metadata.Component(Component.empty()));
-                entries.put(MetadataDef.TextDisplay.TEXT_OPACITY.index(), Metadata.Byte((byte) MIN_VISIBLE_TEXT_OPACITY));
-            } else {
-                int op = Math.max(MIN_VISIBLE_TEXT_OPACITY, Math.min(255, (int) Math.round(alpha * 255.0)));
-                Component text = Component.text(v.glyph().asString())
-                        .font(v.atlas().fontKey())
-                        .color(TextColor.color(rByte, gByte, bByte));
-                entries.put(MetadataDef.TextDisplay.TEXT.index(), Metadata.Component(text));
-                entries.put(MetadataDef.TextDisplay.TEXT_OPACITY.index(), Metadata.Byte((byte) op));
-            }
-        } else {
-            // Zero-resource-pack mode: solid RGBA quad via TextDisplay background box on a single space.
-            int aByte = (int) Math.round(alpha * 255.0);
-            int argb = (aByte << 24) | (rByte << 16) | (gByte << 8) | bByte;
-            entries.put(MetadataDef.TextDisplay.BACKGROUND_COLOR.index(), Metadata.VarInt(argb));
-            entries.put(MetadataDef.TextDisplay.TEXT.index(), Metadata.Component(aByte == 0 ? Component.empty() : Component.text(" ")));
-            entries.put(MetadataDef.TextDisplay.TEXT_OPACITY.index(), Metadata.Byte((byte) 4));
-        }
-    }
-
     public static AbstractDisplayMeta.BillboardConstraints billboardConstraint(ParticleBillboard.FacingMode mode) {
         return switch (mode) {
             case ROTATE_XYZ, LOOKAT_XYZ -> AbstractDisplayMeta.BillboardConstraints.CENTER;
@@ -217,22 +200,19 @@ public final class TextDisplayRenderer {
     public static float[] computeRotation(ParticleBillboard.FacingMode mode, double spinDegrees,
                                           double dx, double dy, double dz, double emitterYawDegrees) {
         float[] spin = axisAngle(0, 0, 1, Math.toRadians(spinDegrees));
+        float[] yaw = axisAngle(0, 1, 0, Math.toRadians(-emitterYawDegrees));
         return switch (mode) {
             case ROTATE_XYZ, LOOKAT_XYZ, ROTATE_Y, LOOKAT_Y -> spin;
-            case EMITTER_TRANSFORM_XY -> mulQuat(axisAngle(0, 1, 0, Math.toRadians(-emitterYawDegrees)), spin);
-            case EMITTER_TRANSFORM_XZ -> mulQuat(
-                    mulQuat(axisAngle(0, 1, 0, Math.toRadians(-emitterYawDegrees)), axisAngle(1, 0, 0, -Math.PI / 2)),
-                    spin);
-            case EMITTER_TRANSFORM_YZ -> mulQuat(
-                    mulQuat(axisAngle(0, 1, 0, Math.toRadians(-emitterYawDegrees)), axisAngle(0, 1, 0, Math.PI / 2)),
-                    spin);
+            case EMITTER_TRANSFORM_XY -> mulQuat(yaw, spin);
+            case EMITTER_TRANSFORM_XZ -> mulQuat(mulQuat(yaw, axisAngle(1, 0, 0, -Math.PI / 2)), spin);
+            case EMITTER_TRANSFORM_YZ -> mulQuat(mulQuat(yaw, axisAngle(0, 1, 0, Math.PI / 2)), spin);
             case DIRECTION_Z, LOOKAT_DIRECTION -> mulQuat(alignAxis(0, 0, 1, dx, dy, dz), spin);
             case DIRECTION_X -> mulQuat(alignAxis(1, 0, 0, dx, dy, dz), spin);
             case DIRECTION_Y -> mulQuat(alignAxis(0, 1, 0, dx, dy, dz), spin);
         };
     }
 
-    static float[] alignAxis(double fx, double fy, double fz, double tx, double ty, double tz) {
+    private static float[] alignAxis(double fx, double fy, double fz, double tx, double ty, double tz) {
         double len = Math.sqrt(tx * tx + ty * ty + tz * tz);
         if (len < 1e-8 || !Double.isFinite(len)) return new float[]{0, 0, 0, 1};
         tx /= len;
@@ -256,7 +236,7 @@ public final class TextDisplayRenderer {
         return new float[]{(float) (cx / n), (float) (cy / n), (float) (cz / n), (float) (w / n)};
     }
 
-    static float[] axisAngle(double ax, double ay, double az, double radians) {
+    private static float[] axisAngle(double ax, double ay, double az, double radians) {
         double len = Math.sqrt(ax * ax + ay * ay + az * az);
         if (len < 1e-12 || radians == 0) return new float[]{0, 0, 0, 1};
         double half = radians * 0.5;
@@ -264,7 +244,7 @@ public final class TextDisplayRenderer {
         return new float[]{(float) (ax * s), (float) (ay * s), (float) (az * s), (float) Math.cos(half)};
     }
 
-    static float[] mulQuat(float[] a, float[] b) {
+    private static float[] mulQuat(float[] a, float[] b) {
         double ax = a[0], ay = a[1], az = a[2], aw = a[3];
         double bx = b[0], by = b[1], bz = b[2], bw = b[3];
         return new float[]{
@@ -275,7 +255,7 @@ public final class TextDisplayRenderer {
         };
     }
 
-    static double[] rotateByQuat(float[] q, double vx, double vy, double vz) {
+    private static double[] rotateByQuat(float[] q, double vx, double vy, double vz) {
         double qx = q[0], qy = q[1], qz = q[2], qw = q[3];
         double tx = 2.0 * (qy * vz - qz * vy);
         double ty = 2.0 * (qz * vx - qx * vz);
@@ -285,13 +265,5 @@ public final class TextDisplayRenderer {
                 vy + qw * ty + (qz * tx - qx * tz),
                 vz + qw * tz + (qx * ty - qy * tx)
         };
-    }
-
-    private static double clamp01(double v) {
-        return Double.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
-    }
-
-    private static int channel(double v) {
-        return (int) Math.round(clamp01(v) * 255.0);
     }
 }

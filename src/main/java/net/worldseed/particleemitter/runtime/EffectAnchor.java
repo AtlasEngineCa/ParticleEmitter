@@ -45,17 +45,7 @@ public interface EffectAnchor {
 
     /** A moving point, e.g. a simulated projectile. Return null from the supplier to end the effect. */
     static EffectAnchor following(Instance instance, Supplier<@Nullable Point> position) {
-        return new EffectAnchor() {
-            @Override
-            public Instance instance() {
-                return instance;
-            }
-
-            @Override
-            public @Nullable Point position() {
-                return position.get();
-            }
-        };
+        return following(instance, position, () -> Double.NaN);
     }
 
     /** A moving point with a dynamic yaw supplier (e.g. a model bone or locator). Return null from {@code position} to end. */
