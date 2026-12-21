@@ -1,2 +1,1 @@
-rootProject.name = "ParticleEffect"
-
+rootProject.name = "ParticleEmitter"
