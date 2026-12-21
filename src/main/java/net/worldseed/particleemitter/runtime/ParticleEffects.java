@@ -522,7 +522,7 @@ public final class ParticleEffects implements AutoCloseable {
                 }
             }
             EffectAnchor childAnchor = (type == ParticleEvent.SpawnType.EMITTER_BOUND)
-                    ? EffectAnchor.following(lastInstance, () -> isAlive() ? lastPos : null, () -> this.yaw)
+                    ? EffectAnchor.following(lastInstance, () -> isAlive() ? lastPos : null, emitter::yaw)
                     : EffectAnchor.at(lastInstance, new Pos(x, y, z));
             runtime.playInternal(child, childAnchor, opts, depth + 1);
         }
