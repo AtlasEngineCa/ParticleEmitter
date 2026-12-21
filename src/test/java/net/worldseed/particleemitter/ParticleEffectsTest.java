@@ -3,7 +3,15 @@ package net.worldseed.particleemitter;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Pos;
+import net.minestom.server.entity.Player;
 import net.minestom.server.instance.Instance;
+import net.minestom.server.network.ConnectionState;
+import net.minestom.server.network.packet.server.CachedPacket;
+import net.minestom.server.network.packet.server.SendablePacket;
+import net.minestom.server.network.packet.server.play.DestroyEntitiesPacket;
+import net.minestom.server.network.packet.server.play.SpawnEntityPacket;
+import net.minestom.server.network.player.GameProfile;
+import net.minestom.server.network.player.PlayerConnection;
 import net.worldseed.particleemitter.effect.ParticleEffect;
 import net.worldseed.particleemitter.runtime.EffectAnchor;
 import net.worldseed.particleemitter.runtime.EffectHandle;
@@ -14,8 +22,11 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static net.worldseed.particleemitter.TestEffects.effect;
@@ -60,6 +71,55 @@ class ParticleEffectsTest {
         assertFalse(handle.isAlive());
         assertEquals(1, completed.get());
         assertEquals(0, fx.activeCount());
+    }
+
+    /** A player whose packets end up in {@code received}. */
+    private static Player viewer(List<SendablePacket> received) {
+        PlayerConnection connection = new PlayerConnection() {
+            @Override
+            public void sendPacket(SendablePacket packet) {
+                received.add(packet);
+            }
+
+            @Override
+            public SocketAddress getRemoteAddress() {
+                return new InetSocketAddress(0);
+            }
+        };
+        connection.setServerState(ConnectionState.PLAY);
+        Player player = new Player(connection, new GameProfile(UUID.randomUUID(), "viewer"));
+        player.setInstance(instance, new Pos(0, 64, 0)).join();
+        return player;
+    }
+
+    @Test
+    void viewersSharePacketsAndLateOnesCatchUp() {
+        ParticleEffect moving = effect("""
+                "minecraft:emitter_rate_instant": {"num_particles": 1},
+                "minecraft:emitter_lifetime_once": {"active_time": 0},
+                "minecraft:particle_initial_speed": 2,
+                "minecraft:particle_lifetime_expression": {"max_lifetime": 5}
+                """, "\"minestom\": {\"particle\": \"text_display\", \"segment_ticks\": 1}");
+        List<SendablePacket> a = new ArrayList<>(), b = new ArrayList<>(), late = new ArrayList<>();
+        List<Player> players = new ArrayList<>(List.of(viewer(a), viewer(b)));
+        fx.play(moving, instance, new Pos(0, 64, 0), PlayOptions.create());
+        for (var received : List.of(a, b)) received.clear();
+        fx.tick();
+        fx.tick();
+        assertEquals(4, a.size(), "spawn, metadata and first move, then one move");
+        for (int i = 0; i < a.size(); i++) {
+            assertInstanceOf(CachedPacket.class, a.get(i));
+            assertSame(a.get(i), b.get(i), "encoded once for both");
+        }
+
+        players.add(viewer(late));
+        late.clear();
+        fx.tick();
+        assertInstanceOf(SpawnEntityPacket.class, late.getFirst());
+        fx.stopAll();
+        fx.tick();
+        assertInstanceOf(DestroyEntitiesPacket.class, SendablePacket.extractServerPacket(ConnectionState.PLAY, late.getLast()));
+        players.forEach(Player::remove);
     }
 
     @Test

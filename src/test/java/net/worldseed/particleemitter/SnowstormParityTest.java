@@ -6,9 +6,9 @@ import net.worldseed.particleemitter.effect.ParticleEffect;
 import net.worldseed.particleemitter.effect.ParticleEvent;
 import net.worldseed.particleemitter.molang.MolangContext;
 import net.worldseed.particleemitter.molang.MolangExpression;
+import net.worldseed.particleemitter.molang.MolangVariables;
 import net.worldseed.particleemitter.runtime.CollisionWorld;
 import net.worldseed.particleemitter.runtime.EmitterInstance;
-import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -20,10 +20,38 @@ import java.util.SplittableRandom;
 import static net.worldseed.particleemitter.TestEffects.effect;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Covers modern Snowstorm components: collision, kill plane, block expiration, spin, manual rate,
- *  local-space velocity, events (timeline/creation/expiration/travel/sequence/randomize), RGBA tint,
- *  billboard facing/UV/flipbook, lighting, and render parameters. */
+/** Snowstorm components beyond emission and movement: collision, kill plane, blocks, events, manual rate, emitter velocity. */
 class SnowstormParityTest {
+    /** {@code block} everywhere below y = 0, air above. */
+    private static CollisionWorld floor(String block, boolean solid) {
+        return new CollisionWorld() {
+            @Override
+            public boolean isSolid(int x, int y, int z) {
+                return solid && y < 0;
+            }
+
+            @Override
+            public String blockId(int x, int y, int z) {
+                return y < 0 ? block : "minecraft:air";
+            }
+        };
+    }
+
+    /** Lists the sounds an emitter plays and the sub-emitters it spawns, as {@code id:type}. */
+    private static EmitterInstance.EventSink recorder(List<String> sounds, List<String> spawns) {
+        return new EmitterInstance.EventSink() {
+            @Override
+            public void onSpawnParticle(String id, ParticleEvent.SpawnType type, double x, double y, double z,
+                                        double vx, double vy, double vz, double yaw, MolangExpression pre, MolangContext src) {
+                spawns.add(id + ":" + type);
+            }
+
+            @Override
+            public void onPlaySound(String soundEvent, double x, double y, double z) {
+                sounds.add(soundEvent);
+            }
+        };
+    }
 
     @Test
     void parsesAllModernSnowstormComponents() {
@@ -137,8 +165,8 @@ class SnowstormParityTest {
 
         // Verify 4-channel RGBA gradient interpolation (alpha from 0x80/255 to 1.0)
         MolangContext ctx = new MolangContext(e.variables());
-        ctx.setEmitter(net.worldseed.particleemitter.molang.MolangVariables.PARTICLE_AGE, 1.0);
-        ctx.setEmitter(net.worldseed.particleemitter.molang.MolangVariables.PARTICLE_LIFETIME, 2.0);
+        ctx.setEmitter(MolangVariables.PARTICLE_AGE, 1.0);
+        ctx.setEmitter(MolangVariables.PARTICLE_LIFETIME, 2.0);
         double[] rgba = new double[4];
         e.tint().evaluate(ctx, rgba);
         assertEquals(0.5, rgba[0], 1e-6);
@@ -194,32 +222,10 @@ class SnowstormParityTest {
                   }
                 }
                 """);
-        CollisionWorld floorAtY0 = new CollisionWorld() {
-            @Override
-            public boolean isSolid(int x, int y, int z) {
-                return y < 0;
-            }
-
-            @Override
-            public @Nullable String blockId(int x, int y, int z) {
-                return y < 0 ? "minecraft:stone" : "minecraft:air";
-            }
-        };
-
         List<String> sounds = new ArrayList<>();
         EmitterInstance em = new EmitterInstance(bounceFx);
-        em.setCollisionWorld(floorAtY0);
-        em.setEventSink(new EmitterInstance.EventSink() {
-            @Override
-            public void onSpawnParticle(String id, ParticleEvent.SpawnType type, double x, double y, double z,
-                                        double vx, double vy, double vz, double yaw, MolangExpression pre, MolangContext src) {
-            }
-
-            @Override
-            public void onPlaySound(String soundEvent, double x, double y, double z) {
-                sounds.add(soundEvent);
-            }
-        });
+        em.setCollisionWorld(floor("minecraft:stone", true));
+        em.setEventSink(recorder(sounds, new ArrayList<>()));
         em.setFrame(0, 0, 0, 0);
         for (int i = 0; i < 15; i++) em.tickPackets();
         assertEquals(1, em.aliveParticles(), "bouncing particle stays alive");
@@ -236,7 +242,7 @@ class SnowstormParityTest {
                 "minecraft:particle_motion_collision": {"expire_on_contact": true, "collision_radius": 0.1}
                 """, "\"minestom\": {\"particle\": \"text_display\"}");
         EmitterInstance em2 = new EmitterInstance(expireFx);
-        em2.setCollisionWorld(floorAtY0);
+        em2.setCollisionWorld(floor("minecraft:stone", true));
         em2.setFrame(0, 0, 0, 0);
         for (int i = 0; i < 10; i++) em2.tickPackets();
         assertEquals(0, em2.aliveParticles(), "expire_on_contact must kill particle on floor hit");
@@ -286,17 +292,7 @@ class SnowstormParityTest {
                 "minecraft:particle_expire_if_in_blocks": ["water"]
                 """, "\"minestom\": {\"particle\": \"text_display\"}");
         EmitterInstance emWater = new EmitterInstance(waterFx);
-        emWater.setCollisionWorld(new CollisionWorld() {
-            @Override
-            public boolean isSolid(int x, int y, int z) {
-                return false;
-            }
-
-            @Override
-            public String blockId(int x, int y, int z) {
-                return y < 0 ? "minecraft:water" : "minecraft:air";
-            }
-        });
+        emWater.setCollisionWorld(floor("minecraft:water", false));
         emWater.setFrame(0, 0, 0, 0);
         for (int i = 0; i < 10; i++) emWater.tickPackets();
         assertEquals(0, emWater.aliveParticles(), "expired upon entering water block");
@@ -346,29 +342,13 @@ class SnowstormParityTest {
         List<String> sounds = new ArrayList<>();
         List<String> subSpawns = new ArrayList<>();
         EmitterInstance em = new EmitterInstance(fx, Map.of(), 1, null, null, fx.render(), true, new SplittableRandom(123));
-        em.setEventSink(new EmitterInstance.EventSink() {
-            @Override
-            public void onSpawnParticle(String id, ParticleEvent.SpawnType type, double x, double y, double z,
-                                        double vx, double vy, double vz, double yaw, MolangExpression pre, MolangContext src) {
-                subSpawns.add(id + ":" + type);
-            }
-
-            @Override
-            public void onPlaySound(String soundEvent, double x, double y, double z) {
-                sounds.add(soundEvent);
-            }
-        });
+        em.setEventSink(recorder(sounds, subSpawns));
         for (int i = 0; i < 15; i++) {
             em.setFrame(i * 0.5, 0, 0, 0);
             em.tickPackets();
         }
         assertTrue(em.isFinished());
-        assertTrue(sounds.contains("e_create"));
-        assertTrue(sounds.contains("p_create"));
-        assertTrue(sounds.contains("e_time"));
-        assertTrue(sounds.contains("e_travel"));
-        assertTrue(sounds.contains("e_loop_travel"));
-        assertTrue(sounds.contains("e_expire"));
+        assertTrue(sounds.containsAll(List.of("e_create", "p_create", "e_time", "e_travel", "e_loop_travel", "e_expire")), sounds.toString());
         assertTrue(sounds.contains("branch_a") || sounds.contains("branch_b"));
         assertEquals(List.of("test:burst:PARTICLE"), subSpawns);
     }

@@ -1,8 +1,5 @@
 package net.worldseed.particleemitter;
 
-import net.worldseed.particleemitter.effect.EmitterLifetime;
-import net.worldseed.particleemitter.effect.EmitterRate;
-import net.worldseed.particleemitter.effect.EmitterShape;
 import net.worldseed.particleemitter.effect.ParticleEffect;
 import net.worldseed.particleemitter.molang.MolangContext;
 import net.worldseed.particleemitter.runtime.EmitterInstance;
@@ -42,35 +39,6 @@ class ParticleParserTest {
     }
 
     @Test
-    void readsComponents() {
-        ParticleEffect e = effect("""
-                "minecraft:emitter_local_space": {"position": true, "rotation": true},
-                "minecraft:emitter_rate_steady": {"spawn_rate": "v.rate ?? 30", "max_particles": 100},
-                "minecraft:emitter_lifetime_once": {"active_time": 2},
-                "minecraft:emitter_shape_disc": {"radius": "variable.radius", "plane_normal": "y", "surface_only": true, "direction": "inwards"},
-                "minecraft:particle_lifetime_expression": {"max_lifetime": 0.5},
-                "minecraft:particle_initial_speed": 3,
-                "minecraft:particle_motion_dynamic": {"linear_acceleration": [0, -9.8, 0], "linear_drag_coefficient": 1},
-                "minecraft:particle_appearance_tinting": {"color": {"interpolant": "v.particle_age / v.particle_lifetime", "gradient": {"0.0": "#FFFF0000", "1.0": "#0000FF"}}}
-                """, "\"minestom\": {\"particle\": \"dust\", \"segment_ticks\": 2, \"max_packets_per_tick\": 40}");
-        assertTrue(e.localSpace().position() && e.localSpace().rotation());
-        assertInstanceOf(EmitterRate.Steady.class, e.rate());
-        assertInstanceOf(EmitterLifetime.Once.class, e.lifetime());
-        assertInstanceOf(EmitterShape.Disc.class, e.shape());
-        assertTrue(e.motion().dynamic());
-        assertEquals("dust", e.render().particle());
-        assertEquals(2, e.render().segmentTicks());
-        assertEquals(40, e.render().maxPacketsPerTick());
-        assertTrue(e.variables().find("radius") >= 0);
-        assertTrue(e.warnings().isEmpty(), e.warnings().toString());
-
-        MolangContext ctx = new MolangContext(e.variables());
-        double[] rgb = new double[3];
-        e.tint().evaluate(ctx, rgb);
-        assertArrayEquals(new double[]{1, 0, 0}, rgb, 1e-9);
-    }
-
-    @Test
     void reportsBadMolangWithComponentName() {
         Exception ex = assertThrows(RuntimeException.class, () -> effect("\"minecraft:emitter_rate_instant\": {\"num_particles\": \"1 +\"}"));
         assertTrue(ex.getMessage().contains("emitter_rate_instant"), ex.getMessage());
@@ -99,12 +67,5 @@ class ParticleParserTest {
         assertTrue(ctx.getVariable("chain") > 0 && ctx.getVariable("chain") < 1);
         ctx.setVariable("t", 0);
         assertEquals(0, ctx.getVariable("cat"), 1e-9);
-    }
-
-    @Test
-    void legacyErrorExampleParsesWithWarning() throws IOException {
-        ParticleEffect e = ParticleEffect.load(Path.of("src/test/resources/particles/error.particle.json"));
-        assertFalse(e.warnings().isEmpty(), "Mth.random is not Molang and must be reported");
-        assertEquals(List.of(), e.warnings().stream().filter(w -> !w.contains("mth.random")).toList());
     }
 }

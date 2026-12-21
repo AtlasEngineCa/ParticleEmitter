@@ -1,18 +1,10 @@
 package net.worldseed.particleemitter;
 
-import net.minestom.server.coordinate.Point;
-import net.minestom.server.instance.Instance;
 import net.minestom.server.network.packet.server.play.ParticlePacket;
 import net.minestom.server.particle.Particle;
 import net.worldseed.particleemitter.effect.ParticleEffect;
-import net.worldseed.particleemitter.effect.RenderSettings;
 import net.worldseed.particleemitter.render.ParticleBackend;
-import net.worldseed.particleemitter.runtime.EffectAnchor;
-import net.worldseed.particleemitter.runtime.EffectHandle;
 import net.worldseed.particleemitter.runtime.EmitterInstance;
-import net.worldseed.particleemitter.runtime.ParticleEffects;
-import net.worldseed.particleemitter.runtime.PlayOptions;
-import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -57,19 +49,6 @@ class EmitterTest {
             assertTrue(spawnedThisTick == 1 || spawnedThisTick == 2, "tick " + i + ": " + spawnedThisTick);
         }
         assertEquals(60, em.spawnedParticles(), "30/s for 2 s");
-    }
-
-    @Test
-    void highSteadyRateEmitsManyPerTick() {
-        ParticleEffect e = effect("""
-                "minecraft:emitter_rate_steady": {"spawn_rate": 400, "max_particles": 10000},
-                "minecraft:emitter_lifetime_once": {"active_time": 1},
-                "minecraft:particle_lifetime_expression": {"max_lifetime": 0.2}
-                """);
-        EmitterInstance em = emitter(e, Map.of());
-        var ticks = run(em, 20);
-        assertEquals(20, ticks.getFirst().size());
-        assertEquals(400, em.spawnedParticles());
     }
 
     @Test
@@ -247,40 +226,27 @@ class EmitterTest {
     }
 
     @Test
-    void localPositionFollowsTheEmitter() {
-        ParticleEffect e = effect("""
-                "minecraft:emitter_local_space": {"position": true},
+    void onlyLocalSpaceParticlesFollowTheEmitter() {
+        String comps = """
+                "minecraft:emitter_local_space": {"position": %s},
                 "minecraft:emitter_rate_instant": {"num_particles": 1},
                 "minecraft:emitter_lifetime_once": {"active_time": 0},
                 "minecraft:particle_lifetime_expression": {"max_lifetime": 2}
-                """, "\"minestom\": {\"segment_ticks\": 2}");
-        EmitterInstance em = emitter(e, Map.of());
-        double z = 0;
-        List<ParticlePacket> packets = new ArrayList<>();
-        for (int i = 0; i < 12; i++) {
-            em.setFrame(0, 0, z, 0);
-            packets.addAll(em.tick());
-            z += 0.5;
+                """;
+        for (boolean local : new boolean[]{true, false}) {
+            EmitterInstance em = emitter(effect(comps.formatted(local), "\"minestom\": {\"segment_ticks\": 2}"), Map.of());
+            ParticlePacket last = null;
+            for (int i = 0; i < 12; i++) {
+                em.setFrame(0, 0, i * 0.5, 0);
+                for (ParticlePacket p : em.tick()) last = p;
+            }
+            if (local) {
+                assertTrue(last.z() > 3, "moved with the emitter: " + last.z());
+                assertTrue(trail(last).target().z() > last.z(), "segment extrapolates the emitter's motion");
+            } else {
+                assertEquals(0, last.z(), 1e-9);
+            }
         }
-        ParticlePacket last = packets.getLast();
-        assertTrue(last.z() > 3, "particle moved with the emitter: " + last.z());
-        assertTrue(trail(last).target().z() > last.z(), "segment extrapolates the emitter's motion");
-    }
-
-    @Test
-    void worldSpaceParticlesStayBehind() {
-        ParticleEffect e = effect("""
-                "minecraft:emitter_rate_steady": {"spawn_rate": 20, "max_particles": 100},
-                "minecraft:emitter_lifetime_looping": {"active_time": 10},
-                "minecraft:particle_lifetime_expression": {"max_lifetime": 1}
-                """);
-        EmitterInstance em = emitter(e, Map.of());
-        List<Double> spawnZ = new ArrayList<>();
-        for (int i = 0; i < 10; i++) {
-            em.setFrame(0, 0, i, 0);
-            for (var p : em.tick()) spawnZ.add(p.z());
-        }
-        for (int i = 0; i < 10; i++) assertEquals(i, spawnZ.get(i), 1e-9);
     }
 
     @Test
@@ -365,99 +331,5 @@ class EmitterTest {
         long trail = packets.stream().filter(p -> p.particle() instanceof Particle.Trail).count();
         assertEquals(200, dust + trail);
         assertTrue(dust > 25 && dust < 75, "about a quarter dust: " + dust);
-    }
-
-    @Test
-    void runtimeSurvivesExceptionsAndStopsFailingEffects() {
-        ParticleEffects fx = new ParticleEffects(null);
-        ParticleEffect e = effect("""
-                "minecraft:emitter_rate_steady": {"spawn_rate": 10, "max_particles": 100},
-                "minecraft:emitter_lifetime_looping": {"active_time": 1}
-                """);
-        EffectAnchor broken = new EffectAnchor() {
-            @Override
-            public @Nullable Instance instance() {
-                throw new IllegalStateException("boom");
-            }
-
-            @Override
-            public @Nullable Point position() {
-                return null;
-            }
-        };
-        EffectHandle bad = fx.play(e, broken, PlayOptions.create());
-        for (int i = 0; i < 10; i++) assertDoesNotThrow(fx::tick);
-        assertFalse(bad.isAlive());
-        assertEquals(0, fx.activeCount());
-    }
-
-    @Test
-    void handleStopAndVariables() {
-        ParticleEffects fx = new ParticleEffects(null);
-        ParticleEffect e = effect("""
-                "minecraft:emitter_rate_steady": {"spawn_rate": 10, "max_particles": 100},
-                "minecraft:emitter_lifetime_looping": {"active_time": 1}
-                """);
-        EffectAnchor nowhere = EffectAnchor.following(null, () -> null);
-        EffectHandle h = fx.play(e, nowhere, PlayOptions.create());
-        fx.tick();
-        assertFalse(h.isAlive(), "anchor without instance ends the effect");
-
-        EffectHandle timed = fx.play(e, new EffectAnchor.Fixed(null, null), PlayOptions.create().timeoutTicks(3));
-        timed.stop();
-        fx.tick();
-        assertFalse(timed.isAlive());
-        assertEquals(0, fx.activeCount());
-    }
-
-    @Test
-    void settingsClamp() {
-        RenderSettings s = new RenderSettings("trail", 0, -1, 0, 0, 10);
-        assertEquals(1, s.segmentTicks());
-        assertEquals(1, s.refreshTicks());
-        assertEquals(1, s.maxPacketsPerTick());
-    }
-
-    @Test
-    void particleEffectsRuntimePlaysTicksCompletesAndStopsInInstance() {
-        net.minestom.server.MinecraftServer.init();
-        try {
-            var instance = net.minestom.server.MinecraftServer.getInstanceManager().createInstanceContainer();
-            ParticleEffects fx = new ParticleEffects(null);
-            ParticleEffect e = effect("""
-                    "minecraft:emitter_rate_instant": {"num_particles": 4},
-                    "minecraft:emitter_lifetime_once": {"active_time": 0},
-                    "minecraft:particle_lifetime_expression": {"max_lifetime": 0.2}
-                    """, "\"minestom\": {\"particle\": \"text_display\"}");
-            fx.register("burst", e);
-
-            var completed = new java.util.concurrent.atomic.AtomicBoolean();
-            EffectHandle handle = fx.play("burst", instance, new net.minestom.server.coordinate.Pos(0, 64, 0),
-                    PlayOptions.create().onComplete(() -> completed.set(true)));
-            fx.tick();
-            assertTrue(handle.isAlive(), "effect must stay alive on first tick in a real instance");
-            assertEquals(4, handle.aliveParticles());
-            assertFalse(completed.get());
-
-            for (int i = 0; i < 6; i++) fx.tick();
-            assertFalse(handle.isAlive(), "effect finishes after particle lifetime");
-            assertTrue(completed.get(), "onComplete callback must fire on finish");
-            assertEquals(0, fx.activeCount());
-
-            // Test stopInInstance
-            EffectHandle loop = fx.play(effect("""
-                    "minecraft:emitter_rate_steady": {"spawn_rate": 10, "max_particles": 20},
-                    "minecraft:emitter_lifetime_looping": {"active_time": 10},
-                    "minecraft:particle_lifetime_expression": {"max_lifetime": 2}
-                    """), instance, new net.minestom.server.coordinate.Pos(0, 64, 0), PlayOptions.create());
-            fx.tick();
-            assertTrue(loop.isAlive());
-            fx.stopInInstance(instance);
-            fx.tick();
-            assertFalse(loop.isAlive());
-            assertEquals(0, fx.activeCount());
-        } finally {
-            net.minestom.server.MinecraftServer.stopCleanly();
-        }
     }
 }

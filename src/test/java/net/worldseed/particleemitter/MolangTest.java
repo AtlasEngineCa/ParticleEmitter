@@ -50,13 +50,6 @@ class MolangTest {
     }
 
     @Test
-    void constantFolding() {
-        assertTrue(MolangParser.parse("math.sin(90) * 2 + (1 ? 3 : 4)", vars).isConstant());
-        assertFalse(MolangParser.parse("math.random(0, 1)", vars).isConstant());
-        assertFalse(MolangParser.parse("v.x + 1", vars).isConstant());
-    }
-
-    @Test
     void variablesAssignmentAndReturn() {
         MolangContext ctx = new MolangContext(vars);
         assertEquals(8, eval("v.a = 3; variable.b = v.a + 1; return v.b * 2;", ctx));

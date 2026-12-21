@@ -1,6 +1,5 @@
 package net.worldseed.particleemitter;
 
-import com.google.gson.JsonObject;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.minestom.server.coordinate.Point;
@@ -36,9 +35,7 @@ import java.util.SplittableRandom;
 import static net.worldseed.particleemitter.TestEffects.effect;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Verifies the TextDisplay custom particle backend, font atlas resource pack export,
- *  flipbook animation, RGBA/opacity handling, non-uniform scaling, centered 2D spin,
- *  facing modes, lighting, and full entity lifecycle cleanup. */
+/** The TextDisplay backend and the font atlas. */
 class TextDisplayParticleTest {
 
     private static byte[] pngBytes(int w, int h, int argb) throws IOException {
@@ -49,6 +46,10 @@ class TextDisplayParticleTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageIO.write(img, "png", out);
         return out.toByteArray();
+    }
+
+    private static <T> List<T> only(Class<T> type, List<SendablePacket> packets) {
+        return packets.stream().filter(type::isInstance).map(type::cast).toList();
     }
 
     @Test
@@ -67,8 +68,8 @@ class TextDisplayParticleTest {
         em.setFrame(10, 64, 20, 0);
 
         List<SendablePacket> tick0 = em.tickPackets();
-        List<SpawnEntityPacket> spawns = tick0.stream().filter(SpawnEntityPacket.class::isInstance).map(SpawnEntityPacket.class::cast).toList();
-        List<EntityMetaDataPacket> metas = tick0.stream().filter(EntityMetaDataPacket.class::isInstance).map(EntityMetaDataPacket.class::cast).toList();
+        List<SpawnEntityPacket> spawns = only(SpawnEntityPacket.class, tick0);
+        List<EntityMetaDataPacket> metas = only(EntityMetaDataPacket.class, tick0);
         assertEquals(2, spawns.size());
         assertEquals(2, metas.size());
         for (SpawnEntityPacket sp : spawns) {
@@ -91,9 +92,7 @@ class TextDisplayParticleTest {
         // Run until particles expire (0.25s = 5 ticks) -> must emit DestroyEntitiesPacket for both IDs
         List<Integer> destroyed = new ArrayList<>();
         for (int t = 1; t < 10; t++) {
-            for (SendablePacket pkt : em.tickPackets()) {
-                if (pkt instanceof DestroyEntitiesPacket dep) destroyed.addAll(dep.entityIds());
-            }
+            for (var packet : only(DestroyEntitiesPacket.class, em.tickPackets())) destroyed.addAll(packet.entityIds());
         }
         assertTrue(em.isFinished());
         assertEquals(2, destroyed.size());
@@ -107,8 +106,7 @@ class TextDisplayParticleTest {
         assertEquals(2, em2.aliveParticles());
         em2.stop();
         List<SendablePacket> afterStop = em2.tickPackets();
-        DestroyEntitiesPacket stopDestroy = afterStop.stream()
-                .filter(DestroyEntitiesPacket.class::isInstance).map(DestroyEntitiesPacket.class::cast).findFirst().orElseThrow();
+        DestroyEntitiesPacket stopDestroy = only(DestroyEntitiesPacket.class, afterStop).getFirst();
         assertEquals(2, stopDestroy.entityIds().size());
     }
 
@@ -280,11 +278,9 @@ class TextDisplayParticleTest {
 
         // The first step starts at once, aimed ahead: 2 ticks at 10 blocks a second is 1 block.
         List<SendablePacket> first = em.tickPackets();
-        EntityPositionSyncPacket start = first.stream().filter(EntityPositionSyncPacket.class::isInstance)
-                .map(EntityPositionSyncPacket.class::cast).findFirst().orElseThrow();
+        EntityPositionSyncPacket start = only(EntityPositionSyncPacket.class, first).getFirst();
         assertEquals(9, start.position().endPosition().x(), 1e-6);
-        EntityMetaDataPacket meta = first.stream().filter(EntityMetaDataPacket.class::isInstance)
-                .map(EntityMetaDataPacket.class::cast).findFirst().orElseThrow();
+        EntityMetaDataPacket meta = only(EntityMetaDataPacket.class, first).getFirst();
         assertEquals(2, meta.entries().get(MetadataDef.Display.POSITION_ROTATION_INTERPOLATION_DURATION.index()).value());
 
         // A viewer who arrives now gets the same spawn and the same first step.

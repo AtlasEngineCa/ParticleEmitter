@@ -1,7 +1,6 @@
 plugins {
     id("java")
     `maven-publish`
-    signing
 }
 
 repositories {
@@ -26,10 +25,6 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.4")
 }
 
-tasks.jar {
-    archiveBaseName.set("ParticleEmitter")
-}
-
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     options.release.set(25)
@@ -39,10 +34,9 @@ tasks.test {
     useJUnitPlatform()
     // ./gradlew test -PparticlesExtra=/path/to/effects also parses and runs every effect in that folder.
     systemProperty("particles.extra", providers.gradleProperty("particlesExtra").getOrElse(""))
-    inputs.property("particlesExtra", providers.gradleProperty("particlesExtra").getOrElse(""))
 }
 
-// Runnable demo server: ./gradlew runDemo -Pport=25572
+// ./gradlew runDemo [-Pport=25565] [-Pfx=/dir/with/effects,/another]
 tasks.register<JavaExec>("runDemo") {
     group = "application"
     description = "Starts the particle demo server (Minestom, offline mode)."
