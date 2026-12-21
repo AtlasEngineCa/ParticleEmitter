@@ -5,8 +5,9 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Parses Molang source into a {@link MolangExpression} tree of small closures.
@@ -21,7 +22,10 @@ import java.util.function.Consumer;
  */
 public final class MolangParser {
     private static final int MAX_LOOP_ITERATIONS = 1024;
-    private static final Set<String> TWO_CHAR_OPS = Set.of("==", "!=", "<=", ">=", "&&", "||", "??", "->");
+    private static final Pattern TOKEN = Pattern.compile("(?<number>\\.?\\d[\\d.]*(?:[eE][+-]?\\d+)?)[fF]?"
+            + "|(?<name>[\\p{L}_][\\p{L}\\p{Nd}_.]*)"
+            + "|(?<string>'[^']*')"
+            + "|(?<op>[=!<>]=|&&|\\|\\||\\?\\?|->|[-+*/()?:,;<>!={}\\[\\]])");
     private static final double[] EMPTY_ARGS = new double[0];
 
     private final String source;
@@ -53,66 +57,39 @@ public final class MolangParser {
 
     // ------------------------------------------------------------------ lexer
 
-    private enum TokenType {NUMBER, IDENT, STRING, OP, EOF}
+    private enum TokenType {NUMBER, IDENT, OP, EOF}
 
     private record Token(TokenType type, String text, double number, int offset) {
     }
 
     private static List<Token> lex(String s) {
         List<Token> out = new ArrayList<>();
-        int i = 0, n = s.length();
-        while (i < n) {
-            char c = s.charAt(i);
-            if (Character.isWhitespace(c)) {
+        Matcher m = TOKEN.matcher(s);
+        for (int i = 0; i < s.length(); ) {
+            if (Character.isWhitespace(s.charAt(i))) {
                 i++;
                 continue;
             }
-            int start = i;
-            if (Character.isDigit(c) || (c == '.' && i + 1 < n && Character.isDigit(s.charAt(i + 1)))) {
-                while (i < n && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '.')) i++;
-                if (i < n && (s.charAt(i) == 'e' || s.charAt(i) == 'E')
-                        && i + 1 < n && (Character.isDigit(s.charAt(i + 1)) || ((s.charAt(i + 1) == '-' || s.charAt(i + 1) == '+') && i + 2 < n && Character.isDigit(s.charAt(i + 2))))) {
-                    i += 2;
-                    while (i < n && Character.isDigit(s.charAt(i))) i++;
-                }
-                String text = s.substring(start, i);
-                if (i < n && (s.charAt(i) == 'f' || s.charAt(i) == 'F')) i++;
-                double value;
+            if (!m.region(i, s.length()).lookingAt()) {
+                throw new MolangException("Unexpected character '" + s.charAt(i) + "' at " + i + " in: " + s);
+            }
+            if (m.group("number") != null) {
+                String text = m.group("number");
                 try {
-                    value = Double.parseDouble(text);
+                    out.add(new Token(TokenType.NUMBER, text, Double.parseDouble(text), i));
                 } catch (NumberFormatException e) {
-                    throw new MolangException("Bad number '" + text + "' at " + start + " in: " + s);
+                    throw new MolangException("Bad number '" + text + "' at " + i + " in: " + s);
                 }
-                out.add(new Token(TokenType.NUMBER, text, value, start));
-                continue;
+            } else if (m.group("name") != null) {
+                out.add(new Token(TokenType.IDENT, m.group().toLowerCase(Locale.ROOT), 0, i));
+            } else if (m.group("string") != null) {
+                out.add(new Token(TokenType.NUMBER, m.group(), 0, i)); // there are no string operations; it reads as 0
+            } else {
+                out.add(new Token(TokenType.OP, m.group(), 0, i));
             }
-            if (Character.isLetter(c) || c == '_') {
-                while (i < n && (Character.isLetterOrDigit(s.charAt(i)) || s.charAt(i) == '_' || s.charAt(i) == '.')) i++;
-                out.add(new Token(TokenType.IDENT, s.substring(start, i).toLowerCase(Locale.ROOT), 0, start));
-                continue;
-            }
-            if (c == '\'') {
-                i++;
-                while (i < n && s.charAt(i) != '\'') i++;
-                if (i >= n) throw new MolangException("Unterminated string at " + start + " in: " + s);
-                out.add(new Token(TokenType.STRING, s.substring(start + 1, i), 0, start));
-                i++;
-                continue;
-            }
-            String two = i + 1 < n ? s.substring(i, i + 2) : "";
-            if (TWO_CHAR_OPS.contains(two)) {
-                out.add(new Token(TokenType.OP, two, 0, start));
-                i += 2;
-                continue;
-            }
-            if ("+-*/()?:,;<>!={}[]".indexOf(c) >= 0) {
-                out.add(new Token(TokenType.OP, String.valueOf(c), 0, start));
-                i++;
-                continue;
-            }
-            throw new MolangException("Unexpected character '" + c + "' at " + i + " in: " + s);
+            i = m.end();
         }
-        out.add(new Token(TokenType.EOF, "<end>", 0, n));
+        out.add(new Token(TokenType.EOF, "<end>", 0, s.length()));
         return out;
     }
 
@@ -163,28 +140,17 @@ public final class MolangParser {
         if (statements.isEmpty()) return MolangExpression.ZERO;
         if (statements.size() == 1 && (!root || !usesFlowControl)) return statements.getFirst();
         MolangExpression[] body = statements.toArray(MolangExpression[]::new);
-        if (root && usesFlowControl) {
-            return ctx -> {
-                ctx.resetFlow();
-                double last = 0;
-                for (MolangExpression stmt : body) {
-                    last = stmt.evaluate(ctx);
-                    if (ctx.returning) {
-                        double rv = ctx.returnValue;
-                        ctx.resetFlow();
-                        return rv;
-                    }
-                    if (ctx.breaking || ctx.continuing) break;
-                }
-                ctx.resetFlow();
-                return last;
-            };
-        }
+        boolean flow = root && usesFlowControl;
         return ctx -> {
+            if (flow) ctx.resetFlow();
             double last = 0;
             for (MolangExpression stmt : body) {
                 last = stmt.evaluate(ctx);
-                if (ctx.returning || ctx.breaking || ctx.continuing) return last;
+                if (ctx.returning || ctx.breaking || ctx.continuing) break;
+            }
+            if (flow) {
+                if (ctx.returning) last = ctx.returnValue;
+                ctx.resetFlow();
             }
             return last;
         };
@@ -313,8 +279,6 @@ public final class MolangParser {
         switch (t.type) {
             case NUMBER:
                 return new Node(MolangExpression.constant(t.number));
-            case STRING:
-                return new Node(MolangExpression.ZERO);
             case OP:
                 if (t.text.equals("(")) {
                     MolangExpression inner = expression(0);

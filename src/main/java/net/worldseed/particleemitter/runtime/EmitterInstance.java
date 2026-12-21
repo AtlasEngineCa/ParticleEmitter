@@ -372,50 +372,34 @@ public final class EmitterInstance {
     /** @return true on the first tick of an active period (instant rates fire then). */
     private boolean updateLifetime() {
         if (emittingDone) return false;
-        boolean first = !active && !sleeping && age == 0;
-        switch (effect.lifetime()) {
-            case EmitterLifetime.Once once -> {
-                double activeTime = once.activeTime().evaluate(ctx);
-                ctx.setEmitter(EMITTER_LIFETIME, activeTime);
-                if (first) {
-                    active = true;
-                    return true;
-                }
-                if (age >= activeTime - 1e-9) stopEmitting();
+        if (effect.lifetime() instanceof EmitterLifetime.Expression expr) {
+            if (expr.expiration().evaluate(ctx) != 0) {
+                stopEmitting();
                 return false;
             }
-            case EmitterLifetime.Looping loop -> {
-                double activeTime = Math.max(DT, loop.activeTime().evaluate(ctx));
-                ctx.setEmitter(EMITTER_LIFETIME, activeTime);
-                if (first) {
-                    active = true;
-                    return true;
-                }
-                if (sleeping) {
-                    if (age >= loop.sleepTime().evaluate(ctx) - 1e-9) return restartLoop();
-                    return false;
-                }
-                if (age >= activeTime - 1e-9) {
-                    if (loop.sleepTime().evaluate(ctx) > 0) {
-                        sleeping = true;
-                        active = false;
-                        resetAge();
-                        return false;
-                    }
-                    return restartLoop();
-                }
-                return false;
-            }
-            case EmitterLifetime.Expression expr -> {
-                if (expr.expiration().evaluate(ctx) != 0) {
-                    stopEmitting();
-                    return false;
-                }
-                boolean wasActive = active;
-                active = expr.activation().evaluate(ctx) != 0;
-                return active && !wasActive;
-            }
+            boolean wasActive = active;
+            active = expr.activation().evaluate(ctx) != 0;
+            return active && !wasActive;
         }
+
+        EmitterLifetime.Looping loop = effect.lifetime() instanceof EmitterLifetime.Looping l ? l : null;
+        double activeTime = loop != null ? Math.max(DT, loop.activeTime().evaluate(ctx))
+                : ((EmitterLifetime.Once) effect.lifetime()).activeTime().evaluate(ctx);
+        ctx.setEmitter(EMITTER_LIFETIME, activeTime);
+        if (!active && !sleeping && age == 0) return active = true;
+        if (sleeping) return age >= loop.sleepTime().evaluate(ctx) - 1e-9 && restartLoop();
+        if (age < activeTime - 1e-9) return false;
+        if (loop == null) {
+            stopEmitting();
+            return false;
+        }
+        if (loop.sleepTime().evaluate(ctx) > 0) {
+            sleeping = true;
+            active = false;
+            resetAge();
+            return false;
+        }
+        return restartLoop();
     }
 
     private boolean restartLoop() {

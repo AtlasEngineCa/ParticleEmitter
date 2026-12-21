@@ -35,6 +35,7 @@ final class ParticleDrawer {
     private final ParticleBillboard billboard;
     private final @Nullable ParticleFontAtlas fontAtlas;
     private final @Nullable ParticleFontAtlas.SpriteEntry sprite;
+    /** Replaces the tint; null if the effect takes the colour override through its variables. */
     private final double @Nullable [] colorOverride;
     private final boolean force;
 
@@ -55,7 +56,7 @@ final class ParticleDrawer {
         this.billboard = effect.billboard();
         this.fontAtlas = fontAtlas;
         this.sprite = fontAtlas == null ? null : fontAtlas.resolve(effect);
-        this.colorOverride = colorOverride;
+        this.colorOverride = effect.usesColorVariables() ? null : colorOverride;
         this.force = force;
     }
 
@@ -276,7 +277,7 @@ final class ParticleDrawer {
     /** Evaluates the active particle's colour into {@link #rgba}. */
     private void colour() {
         effect.particleRender().evaluate(ctx);
-        if (colorOverride != null && !effect.usesColorVariables()) {
+        if (colorOverride != null) {
             System.arraycopy(colorOverride, 0, rgba, 0, 3);
             rgba[3] = colorOverride.length >= 4 ? colorOverride[3] : 1.0;
         } else {

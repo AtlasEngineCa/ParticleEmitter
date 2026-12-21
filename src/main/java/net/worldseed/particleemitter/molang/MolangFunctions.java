@@ -1,19 +1,15 @@
 package net.worldseed.particleemitter.molang;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.DoubleBinaryOperator;
+import java.util.function.DoubleUnaryOperator;
 
 /** The {@code math.*} library. Angles are in degrees, as in Bedrock Molang. */
 final class MolangFunctions {
     private MolangFunctions() {
-    }
-
-    private interface F1 {
-        double apply(double a);
-    }
-
-    private interface F2 {
-        double apply(double a, double b);
     }
 
     private interface F3 {
@@ -27,8 +23,8 @@ final class MolangFunctions {
             case "sin" -> f1(args, a -> Math.sin(Math.toRadians(a)));
             case "cos" -> f1(args, a -> Math.cos(Math.toRadians(a)));
             case "tan" -> f1(args, a -> Math.tan(Math.toRadians(a)));
-            case "asin" -> f1(args, a -> Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, a)))));
-            case "acos" -> f1(args, a -> Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, a)))));
+            case "asin" -> f1(args, a -> Math.toDegrees(Math.asin(Math.clamp(a, -1, 1))));
+            case "acos" -> f1(args, a -> Math.toDegrees(Math.acos(Math.clamp(a, -1, 1))));
             case "atan" -> f1(args, a -> Math.toDegrees(Math.atan(a)));
             case "atan2" -> f2(args, (y, x) -> Math.toDegrees(Math.atan2(y, x)));
             case "ceil" -> f1(args, Math::ceil);
@@ -58,66 +54,6 @@ final class MolangFunctions {
                 return a + d * t;
             });
             case "hermite_blend" -> f1(args, t -> 3 * t * t - 2 * t * t * t);
-
-            // Complete Bedrock Molang easing suite (all 30 functions, signature: (start, end, t))
-            case "ease_in_quad" -> f3e(args, t -> t * t);
-            case "ease_out_quad" -> f3e(args, t -> 1 - (1 - t) * (1 - t));
-            case "ease_in_out_quad" -> f3e(args, t -> t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
-
-            case "ease_in_cubic" -> f3e(args, t -> t * t * t);
-            case "ease_out_cubic" -> f3e(args, t -> 1 - Math.pow(1 - t, 3));
-            case "ease_in_out_cubic" -> f3e(args, t -> t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-
-            case "ease_in_quart" -> f3e(args, t -> t * t * t * t);
-            case "ease_out_quart" -> f3e(args, t -> 1 - Math.pow(1 - t, 4));
-            case "ease_in_out_quart" -> f3e(args, t -> t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2);
-
-            case "ease_in_quint" -> f3e(args, t -> t * t * t * t * t);
-            case "ease_out_quint" -> f3e(args, t -> 1 - Math.pow(1 - t, 5));
-            case "ease_in_out_quint" -> f3e(args, t -> t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2);
-
-            case "ease_in_sine" -> f3e(args, t -> 1 - Math.cos((t * Math.PI) / 2));
-            case "ease_out_sine" -> f3e(args, t -> Math.sin((t * Math.PI) / 2));
-            case "ease_in_out_sine" -> f3e(args, t -> -(Math.cos(Math.PI * t) - 1) / 2);
-
-            case "ease_in_expo" -> f3e(args, t -> t == 0 ? 0 : Math.pow(2, 10 * t - 10));
-            case "ease_out_expo" -> f3e(args, t -> t == 1 ? 1 : 1 - Math.pow(2, -10 * t));
-            case "ease_in_out_expo" -> f3e(args, t -> t == 0 ? 0 : t == 1 ? 1
-                    : t < 0.5 ? Math.pow(2, 20 * t - 10) / 2 : (2 - Math.pow(2, -20 * t + 10)) / 2);
-
-            case "ease_in_circ" -> f3e(args, t -> 1 - Math.sqrt(1 - t * t));
-            case "ease_out_circ" -> f3e(args, t -> Math.sqrt(1 - Math.pow(t - 1, 2)));
-            case "ease_in_out_circ" -> f3e(args, t -> t < 0.5
-                    ? (1 - Math.sqrt(1 - Math.pow(2 * t, 2))) / 2
-                    : (Math.sqrt(1 - Math.pow(-2 * t + 2, 2)) + 1) / 2);
-
-            case "ease_in_back" -> f3e(args, t -> 2.70158 * t * t * t - 1.70158 * t * t);
-            case "ease_out_back" -> f3e(args, t -> 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2));
-            case "ease_in_out_back" -> f3e(args, t -> {
-                double c2 = 1.70158 * 1.525;
-                return t < 0.5
-                        ? (Math.pow(2 * t, 2) * ((c2 + 1) * 2 * t - c2)) / 2
-                        : (Math.pow(2 * t - 2, 2) * ((c2 + 1) * (t * 2 - 2) + c2) + 2) / 2;
-            });
-
-            case "ease_in_elastic" -> f3e(args, t -> t <= 0 ? 0 : t >= 1 ? 1
-                    : -Math.pow(2, 10 * t - 10) * Math.sin((t * 10 - 10.75) * (2 * Math.PI / 3)));
-            case "ease_out_elastic" -> f3e(args, t -> t <= 0 ? 0 : t >= 1 ? 1
-                    : Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * (2 * Math.PI / 3)) + 1);
-            case "ease_in_out_elastic" -> f3e(args, t -> {
-                if (t <= 0) return 0;
-                if (t >= 1) return 1;
-                double c5 = (2 * Math.PI) / 4.5;
-                return t < 0.5
-                        ? -(Math.pow(2, 20 * t - 10) * Math.sin((20 * t - 11.125) * c5)) / 2
-                        : (Math.pow(2, -20 * t + 10) * Math.sin((20 * t - 11.125) * c5)) / 2 + 1;
-            });
-
-            case "ease_in_bounce" -> f3e(args, t -> 1 - easeOutBounce(1 - t));
-            case "ease_out_bounce" -> f3e(args, MolangFunctions::easeOutBounce);
-            case "ease_in_out_bounce" -> f3e(args, t -> t < 0.5
-                    ? (1 - easeOutBounce(1 - 2 * t)) / 2
-                    : (1 + easeOutBounce(2 * t - 1)) / 2);
 
             case "random" -> {
                 MolangExpression lo = arg(args, 0), hi = arg(args, 1);
@@ -153,41 +89,80 @@ final class MolangFunctions {
                 };
             }
             default -> {
+                if (name.startsWith("ease_")) {
+                    DoubleUnaryOperator ease = easing(name.substring(5));
+                    // Bedrock easing functions take (start, end, t).
+                    if (ease != null) yield f3(args, (start, end, t) -> start + (end - start) * ease.applyAsDouble(Math.clamp(t, 0, 1)));
+                }
                 warnings.accept("Unknown function 'math." + name + "' (evaluates to 0) in: " + source);
                 yield MolangExpression.ZERO;
             }
         };
     }
 
-    private static double easeOutBounce(double x) {
-        double n1 = 7.5625, d1 = 2.75;
-        if (x < 1 / d1) return n1 * x * x;
-        if (x < 2 / d1) {
-            x -= 1.5 / d1;
-            return n1 * x * x + 0.75;
+    /** {@code in_<curve>}, {@code out_<curve>} (the curve reversed) or {@code in_out_<curve>} (half of each); null if unknown. */
+    private static @Nullable DoubleUnaryOperator easing(String name) {
+        if (name.startsWith("in_out_")) {
+            DoubleUnaryOperator in = switch (name) {
+                case "in_out_back" -> t -> back(t, 1.70158 * 1.525);
+                case "in_out_elastic" -> t -> elastic(t, 11.125 / 10, 4.5);
+                default -> easeIn(name.substring(7));
+            };
+            return in == null ? null : t -> t < 0.5 ? in.applyAsDouble(2 * t) / 2 : 1 - in.applyAsDouble(2 - 2 * t) / 2;
         }
-        if (x < 2.5 / d1) {
-            x -= 2.25 / d1;
-            return n1 * x * x + 0.9375;
-        }
-        x -= 2.625 / d1;
-        return n1 * x * x + 0.984375;
+        if (name.startsWith("in_")) return easeIn(name.substring(3));
+        DoubleUnaryOperator in = name.startsWith("out_") ? easeIn(name.substring(4)) : null;
+        return in == null ? null : t -> 1 - in.applyAsDouble(1 - t);
+    }
+
+    private static @Nullable DoubleUnaryOperator easeIn(String curve) {
+        return switch (curve) {
+            case "quad" -> t -> t * t;
+            case "cubic" -> t -> t * t * t;
+            case "quart" -> t -> t * t * t * t;
+            case "quint" -> t -> t * t * t * t * t;
+            case "sine" -> t -> 1 - Math.cos(t * Math.PI / 2);
+            case "expo" -> t -> t == 0 ? 0 : Math.pow(2, 10 * t - 10);
+            case "circ" -> t -> 1 - Math.sqrt(1 - t * t);
+            case "back" -> t -> back(t, 1.70158);
+            case "elastic" -> t -> elastic(t, 10.75 / 10, 3);
+            case "bounce" -> t -> 1 - bounceOut(1 - t);
+            default -> null;
+        };
+    }
+
+    private static double back(double t, double overshoot) {
+        return (overshoot + 1) * t * t * t - overshoot * t * t;
+    }
+
+    private static double elastic(double t, double shift, double period) {
+        if (t <= 0 || t >= 1) return t;
+        return -Math.pow(2, 10 * t - 10) * Math.sin((t - shift) * 10 * 2 * Math.PI / period);
+    }
+
+    private static double bounceOut(double t) {
+        double x = t * 2.75;
+        if (x < 1) return 7.5625 * t * t;
+        double middle = x < 2 ? 1.5 : x < 2.5 ? 2.25 : 2.625;
+        double floor = x < 2 ? 0.75 : x < 2.5 ? 0.9375 : 0.984375;
+        t -= middle / 2.75;
+        return 7.5625 * t * t + floor;
     }
 
     private static MolangExpression arg(List<MolangExpression> args, int i) {
         return i < args.size() ? args.get(i) : MolangExpression.ZERO;
     }
 
-    private static MolangExpression f1(List<MolangExpression> args, F1 f) {
+    private static MolangExpression f1(List<MolangExpression> args, DoubleUnaryOperator f) {
         MolangExpression a = arg(args, 0);
-        if (a.isConstant()) return MolangExpression.constant(f.apply(a.evaluate(null)));
-        return ctx -> f.apply(a.evaluate(ctx));
+        if (a.isConstant()) return MolangExpression.constant(f.applyAsDouble(a.evaluate(null)));
+        return ctx -> f.applyAsDouble(a.evaluate(ctx));
     }
 
-    private static MolangExpression f2(List<MolangExpression> args, F2 f) {
+    private static MolangExpression f2(List<MolangExpression> args, DoubleBinaryOperator f) {
         MolangExpression a = arg(args, 0), b = arg(args, 1);
-        if (a.isConstant() && b.isConstant()) return MolangExpression.constant(f.apply(a.evaluate(null), b.evaluate(null)));
-        return ctx -> f.apply(a.evaluate(ctx), b.evaluate(ctx));
+        if (a.isConstant() && b.isConstant()) return MolangExpression.constant(f.applyAsDouble(a.evaluate(null), b.evaluate(null)));
+        return ctx -> f.applyAsDouble(a.evaluate(ctx), b.evaluate(ctx));
     }
 
     private static MolangExpression f3(List<MolangExpression> args, F3 f) {
@@ -195,10 +170,5 @@ final class MolangFunctions {
         if (a.isConstant() && b.isConstant() && c.isConstant())
             return MolangExpression.constant(f.apply(a.evaluate(null), b.evaluate(null), c.evaluate(null)));
         return ctx -> f.apply(a.evaluate(ctx), b.evaluate(ctx), c.evaluate(ctx));
-    }
-
-    /** Bedrock easing functions take (start, end, t). */
-    private static MolangExpression f3e(List<MolangExpression> args, F1 ease) {
-        return f3(args, (start, end, t) -> start + (end - start) * ease.apply(Math.max(0, Math.min(1, t))));
     }
 }
