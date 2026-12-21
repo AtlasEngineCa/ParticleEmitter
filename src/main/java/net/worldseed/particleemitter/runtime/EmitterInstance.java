@@ -999,7 +999,7 @@ public final class EmitterInstance {
     }
 
     private void drawTrail(SimParticle p, int remaining, List<SendablePacket> out) {
-        double[] start = tmpA, end = tmpB;
+        double[] start = new double[3], end = tmpB; // not tmpA: advancing a particle that collides uses it
         if (p.hasLast && !localSpace.position()) {
             start[0] = p.lastX;
             start[1] = p.lastY;

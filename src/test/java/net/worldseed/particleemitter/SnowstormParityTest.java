@@ -1,6 +1,6 @@
 package net.worldseed.particleemitter;
 
-import net.minestom.server.network.packet.server.SendablePacket;
+import net.minestom.server.particle.Particle;
 import net.worldseed.particleemitter.effect.ParticleBillboard;
 import net.worldseed.particleemitter.effect.ParticleEffect;
 import net.worldseed.particleemitter.effect.ParticleEvent;
@@ -240,6 +240,24 @@ class SnowstormParityTest {
         em2.setFrame(0, 0, 0, 0);
         for (int i = 0; i < 10; i++) em2.tickPackets();
         assertEquals(0, em2.aliveParticles(), "expire_on_contact must kill particle on floor hit");
+    }
+
+    @Test
+    void collidingTrailIsDrawnAlongItsPath() {
+        ParticleEffect fx = effect("""
+                "minecraft:emitter_rate_instant": {"num_particles": 1},
+                "minecraft:emitter_lifetime_once": {"active_time": 0},
+                "minecraft:emitter_shape_point": {"direction": [1, 0, 0]},
+                "minecraft:particle_initial_speed": 2,
+                "minecraft:particle_motion_collision": {"collision_radius": 0.1}
+                """);
+        EmitterInstance em = new EmitterInstance(fx);
+        em.setFrame(0, 0, 0, 0);
+        for (int i = 0; i < 5; i++) {
+            var segment = em.tick().getFirst();
+            assertEquals(i * 0.1, segment.x(), 1e-9);
+            assertEquals((i + 1) * 0.1, ((Particle.Trail) segment.particle()).target().x(), 1e-9);
+        }
     }
 
     @Test
