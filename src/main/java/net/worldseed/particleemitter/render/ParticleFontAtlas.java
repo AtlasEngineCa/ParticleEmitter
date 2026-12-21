@@ -314,9 +314,18 @@ public final class ParticleFontAtlas {
             if (nextCodepoint > 0xF8FF) throw new IllegalStateException("Exceeded Unicode Private Use Area capacity (6400 sprites)");
             char cp = (char) nextCodepoint++;
             String file = "sprite_" + Integer.toHexString(cp) + ".png";
-            BufferedImage cropped = (x == 0 && y == 0 && w == img.getWidth() && h == img.getHeight())
-                    ? img
-                    : img.getSubimage(x, y, w, h);
+            BufferedImage cropped = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+            boolean edge = false;
+            for (int py = 0; py < h; py++)
+                for (int px = 0; px < w; px++) {
+                    int argb = img.getRGB(x + px, y + py);
+                    cropped.setRGB(px, py, argb);
+                    edge |= px == w - 1 && argb >>> 24 != 0;
+                }
+            // The client takes a glyph's width from its last column that is not fully transparent and
+            // centres the text by it, so a sprite with an empty right edge would be drawn off its
+            // centre. An alpha of 1/255 holds the full width and is too faint for the shader to draw.
+            if (!edge) cropped.setRGB(w - 1, 0, 0x01FFFFFF);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ImageIO.write(cropped, "png", out);
             spritePngs.put(file, out.toByteArray());

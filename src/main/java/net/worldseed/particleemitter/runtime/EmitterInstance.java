@@ -2,6 +2,7 @@ package net.worldseed.particleemitter.runtime;
 
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.Entity;
+import net.minestom.server.entity.Metadata;
 import net.minestom.server.network.packet.server.SendablePacket;
 import net.minestom.server.network.packet.server.play.ParticlePacket;
 import net.worldseed.particleemitter.effect.EmitterLifetime;
@@ -326,8 +327,15 @@ public final class EmitterInstance {
             ctx.enterParticle(p.vars, p.set);
             try {
                 p.set(PARTICLE_AGE, p.age);
-                out.add(TextDisplayRenderer.spawnPacket(p.displayId, p.displayUuid, p.spawnX, p.spawnY, p.spawnZ));
-                out.add(TextDisplayRenderer.fullMetaPacket(p.displayId, buildVisual(p, p.lastX, p.lastY, p.lastZ), 0));
+                // Where the step under way has got to, then the rest of it. Every viewer comes
+                // through here on an effect's first tick, so this is also the normal spawn.
+                int left = Math.max(0, p.stepTicks - (int) Math.round((p.age - p.stepAge) / DT));
+                double done = p.stepTicks == 0 ? 1 : 1 - (double) left / p.stepTicks;
+                out.add(TextDisplayRenderer.spawnPacket(p.displayId, p.displayUuid,
+                        p.fromX + (p.lastX - p.fromX) * done, p.fromY + (p.lastY - p.fromY) * done, p.fromZ + (p.lastZ - p.fromZ) * done));
+                // Exactly what the other viewers hold: later steps send only what changes from it.
+                out.add(TextDisplayRenderer.fullMetaPacket(p.displayId, buildVisual(p), p.appearance, p.stepTicks));
+                if (left > 0) out.add(TextDisplayRenderer.movePacket(p.displayId, p.lastX, p.lastY, p.lastZ));
             } finally {
                 ctx.exitParticle();
             }
@@ -622,7 +630,8 @@ public final class EmitterInstance {
                 eval(effect.particleUpdate());
 
                 boolean expired = p.age >= p.lifetime - 1e-9 || (expiration != null && expiration.evaluate(ctx) != 0);
-                if (!expired && !(p.backend instanceof ParticleBackend.Trail)) {
+                // These two aim ahead: they integrate the motion when they draw a step.
+                if (!expired && !(p.backend instanceof ParticleBackend.Trail) && !(p.backend instanceof ParticleBackend.TextDisplay)) {
                     expired = advanceMotion(p, p.age);
                 }
 
@@ -1059,40 +1068,62 @@ public final class EmitterInstance {
             drawTrail(p, remaining, out);
             return;
         }
-        double[] pos = tmpA;
-        toWorld(p, 0, pos);
-        if (!finite(pos)) {
+        boolean spawning = p.displayId < 0;
+        if (spawning) {
+            toWorld(p, 0, tmpA);
+            if (!finite(tmpA)) {
+                p.nextDraw = 1;
+                return;
+            }
+            p.lastX = tmpA[0];
+            p.lastY = tmpA[1];
+            p.lastZ = tmpA[2];
+            p.hasLast = true;
+        }
+        // Aim at where the particle will be when the step ends, so the client's picture runs with
+        // the simulation instead of one step behind it.
+        boolean flipbook = billboard.uv() != null && billboard.uv().isFlipbook();
+        int step = Math.min(collision != null || flipbook || localSpace.position() ? 1 : settings.segmentTicks(), remaining);
+        TextDisplayRenderer.ParticleVisual now = spawning ? buildVisual(p) : null;
+        boolean expiredDuringStep = advanceMotion(p, p.age + step * DT);
+        toWorld(p, step, tmpA);
+        if (!finite(tmpA)) {
             p.nextDraw = 1;
             return;
         }
-        p.lastX = pos[0];
-        p.lastY = pos[1];
-        p.lastZ = pos[2];
-        p.hasLast = true;
-
-        boolean flipbook = billboard.uv() != null && billboard.uv().isFlipbook();
-        int step = (collision != null || flipbook || localSpace.position()) ? 1 : Math.min(settings.segmentTicks(), Math.max(1, remaining));
-        if (p.displayId < 0) {
+        double dx = tmpA[0] - p.lastX, dy = tmpA[1] - p.lastY, dz = tmpA[2] - p.lastZ;
+        boolean moved = dx * dx + dy * dy + dz * dz > 1e-8;
+        p.fromX = p.lastX;
+        p.fromY = p.lastY;
+        p.fromZ = p.lastZ;
+        if (moved) {
+            p.lastX = tmpA[0];
+            p.lastY = tmpA[1];
+            p.lastZ = tmpA[2];
+        }
+        if (spawning) {
             p.displayId = Entity.generateId();
             p.displayUuid = UUID.randomUUID();
-            p.spawnX = pos[0];
-            p.spawnY = pos[1];
-            p.spawnZ = pos[2];
-            TextDisplayRenderer.ParticleVisual visual = buildVisual(p, pos[0], pos[1], pos[2]);
-            emitPacket(out, TextDisplayRenderer.spawnPacket(p.displayId, p.displayUuid, p.spawnX, p.spawnY, p.spawnZ));
-            emitPacket(out, TextDisplayRenderer.fullMetaPacket(p.displayId, visual, 0));
-            p.lastDrawAge = p.age;
-            p.nextDraw = remaining > 1 ? Math.min(step, remaining - 1) : NEVER;
+            emitPacket(out, TextDisplayRenderer.spawnPacket(p.displayId, p.displayUuid, p.fromX, p.fromY, p.fromZ));
+            p.appearance = TextDisplayRenderer.appearance(now);
+            emitPacket(out, TextDisplayRenderer.fullMetaPacket(p.displayId, now, p.appearance, step));
         } else {
-            int elapsedTicks = Math.max(1, (int) Math.round((p.age - p.lastDrawAge) / DT));
-            TextDisplayRenderer.ParticleVisual visual = buildVisual(p, pos[0], pos[1], pos[2]);
-            emitPacket(out, TextDisplayRenderer.updateMetaPacket(p.displayId, visual, elapsedTicks));
-            p.lastDrawAge = p.age;
-            p.nextDraw = remaining > 1 ? Math.min(step, remaining - 1) : NEVER;
+            p.set(PARTICLE_AGE, p.age + step * DT);
+            Map<Integer, Metadata.Entry<?>> next = TextDisplayRenderer.appearance(buildVisual(p));
+            p.set(PARTICLE_AGE, p.age);
+            SendablePacket update = TextDisplayRenderer.updatePacket(p.displayId, next, p.appearance, step, p.stepTicks);
+            if (update != null) emitExtraPacket(out, update);
+            p.appearance = next;
+            packetsThisTick++; // a step is one unit of budget however many packets it takes
         }
+        if (moved) emitExtraPacket(out, TextDisplayRenderer.movePacket(p.displayId, p.lastX, p.lastY, p.lastZ));
+        p.stepAge = p.age;
+        p.stepTicks = step;
+        if (expiredDuringStep) p.lifetime = p.age + step * DT;
+        p.nextDraw = expiredDuringStep || step >= remaining ? NEVER : step;
     }
 
-    private TextDisplayRenderer.ParticleVisual buildVisual(SimParticle p, double wx, double wy, double wz) {
+    private TextDisplayRenderer.ParticleVisual buildVisual(SimParticle p) {
         colour(p);
         double halfW = Math.max(0, billboard.sizeX().evaluate(ctx)) * scale;
         double halfH = Math.max(0, billboard.sizeY().evaluate(ctx)) * scale;
@@ -1137,7 +1168,7 @@ public final class EmitterInstance {
         }
 
         return new TextDisplayRenderer.ParticleVisual(
-                wx - p.spawnX, wy - p.spawnY, wz - p.spawnZ,
+                0, 0, 0,
                 halfW, halfH,
                 p.rot,
                 billboard.facingMode(),
@@ -1169,6 +1200,12 @@ public final class EmitterInstance {
         totalPackets++;
     }
 
+    /** A packet the budget does not count: part of a draw that has already been charged for. */
+    private void emitExtraPacket(List<SendablePacket> out, SendablePacket packet) {
+        out.add(packet);
+        totalPackets++;
+    }
+
     private void eval(MolangExpression e) {
         if (e != MolangExpression.ZERO) e.evaluate(ctx);
     }
@@ -1195,8 +1232,11 @@ public final class EmitterInstance {
         // TextDisplay entity tracking (-1 when not a TextDisplay particle)
         int displayId = -1;
         UUID displayUuid;
-        double spawnX, spawnY, spawnZ;
-        double lastDrawAge;
+        /** The step under way: from here to last, starting at stepAge and taking stepTicks. */
+        double fromX, fromY, fromZ, stepAge;
+        int stepTicks;
+        /** The appearance the clients hold, so a step sends only what changed. */
+        Map<Integer, Metadata.Entry<?>> appearance;
 
         SimParticle(int scope) {
             vars = new double[scope];

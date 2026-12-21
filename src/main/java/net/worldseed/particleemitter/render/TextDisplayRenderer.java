@@ -10,10 +10,13 @@ import net.minestom.server.entity.MetadataDef;
 import net.minestom.server.entity.metadata.display.AbstractDisplayMeta;
 import net.minestom.server.network.packet.server.play.DestroyEntitiesPacket;
 import net.minestom.server.network.packet.server.play.EntityMetaDataPacket;
+import net.minestom.server.network.packet.server.play.EntityPositionSyncPacket;
 import net.minestom.server.network.packet.server.play.SpawnEntityPacket;
+import net.minestom.server.network.packet.server.play.data.PositionPath;
 import net.worldseed.particleemitter.effect.ParticleBillboard;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,11 +70,22 @@ public final class TextDisplayRenderer {
         return new DestroyEntitiesPacket(entityIds);
     }
 
-    /** Full metadata packet sent on spawn or to a late-joining viewer. */
+    /**
+     * Full metadata packet sent on spawn or to a late-joining viewer.
+     *
+     * @param interpolationTicks ticks the client takes over the move that follows the spawn
+     */
     public static EntityMetaDataPacket fullMetaPacket(int entityId, ParticleVisual v, int interpolationTicks) {
+        return fullMetaPacket(entityId, v, appearance(v), interpolationTicks);
+    }
+
+    /** The same, with an {@link #appearance} already worked out. */
+    public static EntityMetaDataPacket fullMetaPacket(int entityId, ParticleVisual v, Map<Integer, Metadata.Entry<?>> appearance,
+                                                      int interpolationTicks) {
         Map<Integer, Metadata.Entry<?>> entries = new LinkedHashMap<>();
         entries.put(MetadataDef.Display.INTERPOLATION_DELAY.index(), Metadata.VarInt(0));
         entries.put(MetadataDef.Display.TRANSFORMATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(Math.max(0, interpolationTicks)));
+        entries.put(MetadataDef.Display.POSITION_ROTATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(Math.max(0, interpolationTicks)));
         entries.put(MetadataDef.Display.BILLBOARD_CONSTRAINTS.index(), Metadata.Byte((byte) billboardConstraint(v.facingMode()).ordinal()));
         entries.put(MetadataDef.Display.BRIGHTNESS_OVERRIDE.index(), Metadata.VarInt(v.lit() ? -1 : FULL_BRIGHT));
         entries.put(MetadataDef.Display.VIEW_RANGE.index(), Metadata.Float((float) Math.max(0.5, v.viewDistance() / 64.0)));
@@ -80,17 +94,50 @@ public final class TextDisplayRenderer {
         entries.put(MetadataDef.TextDisplay.LINE_WIDTH.index(), Metadata.VarInt(1024));
         entries.put(MetadataDef.TextDisplay.TEXT_DISPLAY_FLAGS.index(), Metadata.Byte((byte) 0)); // no shadow, not see-through, no default bg, centered
 
-        putTransformAndAppearance(entries, v);
+        entries.putAll(appearance);
         return new EntityMetaDataPacket(entityId, entries);
     }
 
-    /** Delta update packet for subsequent interpolated steps. */
-    public static EntityMetaDataPacket updateMetaPacket(int entityId, ParticleVisual v, int interpolationTicks) {
+    /** What a particle looks like, as metadata: the entries that can change from one step to the next. */
+    public static Map<Integer, Metadata.Entry<?>> appearance(ParticleVisual v) {
         Map<Integer, Metadata.Entry<?>> entries = new LinkedHashMap<>();
-        entries.put(MetadataDef.Display.INTERPOLATION_DELAY.index(), Metadata.VarInt(0));
-        entries.put(MetadataDef.Display.TRANSFORMATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(Math.max(0, interpolationTicks)));
         putTransformAndAppearance(entries, v);
-        return new EntityMetaDataPacket(entityId, entries);
+        return entries;
+    }
+
+    /**
+     * The metadata for one interpolated step, holding only what differs from the last step sent.
+     *
+     * @return null when nothing changed
+     */
+    public static @Nullable EntityMetaDataPacket updatePacket(int entityId, Map<Integer, Metadata.Entry<?>> appearance,
+                                                             Map<Integer, Metadata.Entry<?>> last, int ticks, int lastTicks) {
+        Map<Integer, Metadata.Entry<?>> entries = new LinkedHashMap<>();
+        for (var entry : appearance.entrySet()) {
+            if (!same(entry.getValue(), last.get(entry.getKey()))) entries.put(entry.getKey(), entry.getValue());
+        }
+        // The client restarts its interpolation each time it receives the delay.
+        if (!entries.isEmpty()) entries.put(MetadataDef.Display.INTERPOLATION_DELAY.index(), Metadata.VarInt(0));
+        if (ticks != lastTicks) {
+            entries.put(MetadataDef.Display.TRANSFORMATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(ticks));
+            entries.put(MetadataDef.Display.POSITION_ROTATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(ticks));
+        }
+        return entries.isEmpty() ? null : new EntityMetaDataPacket(entityId, entries);
+    }
+
+    private static boolean same(Metadata.Entry<?> a, Metadata.@Nullable Entry<?> b) {
+        if (b == null) return false;
+        return a.value() instanceof float[] x && b.value() instanceof float[] y ? Arrays.equals(x, y) : a.equals(b);
+    }
+
+    /**
+     * Moves a particle, over the interpolation time last sent. Particles always travel by moving
+     * the entity, never through the display's translation: the client applies the billboard
+     * rotation before the transformation, so on a camera-facing display a translation is in the
+     * camera's frame and the particle would travel in screen space.
+     */
+    public static EntityPositionSyncPacket movePacket(int entityId, double x, double y, double z) {
+        return new EntityPositionSyncPacket(entityId, new PositionPath.Linear(new Pos(x, y, z)), 0f, 0f, 0f, false);
     }
 
     private static void putTransformAndAppearance(Map<Integer, Metadata.Entry<?>> entries, ParticleVisual v) {

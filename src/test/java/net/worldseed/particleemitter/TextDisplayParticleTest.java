@@ -10,6 +10,7 @@ import net.minestom.server.entity.metadata.display.AbstractDisplayMeta;
 import net.minestom.server.network.packet.server.SendablePacket;
 import net.minestom.server.network.packet.server.play.DestroyEntitiesPacket;
 import net.minestom.server.network.packet.server.play.EntityMetaDataPacket;
+import net.minestom.server.network.packet.server.play.EntityPositionSyncPacket;
 import net.minestom.server.network.packet.server.play.ParticlePacket;
 import net.minestom.server.network.packet.server.play.SpawnEntityPacket;
 import net.worldseed.particleemitter.effect.ParticleBillboard;
@@ -198,6 +199,9 @@ class TextDisplayParticleTest {
         for (int t = 0; t < 8; t++) {
             for (SendablePacket pkt : withAtlas.tickPackets()) {
                 if (pkt instanceof EntityMetaDataPacket meta) {
+                    // An update carries only what changed since the last one.
+                    if (!meta.entries().containsKey(MetadataDef.TextDisplay.TEXT.index())
+                            || !meta.entries().containsKey(MetadataDef.TextDisplay.TEXT_OPACITY.index())) continue;
                     Component text = (Component) meta.entries().get(MetadataDef.TextDisplay.TEXT.index()).value();
                     byte opByte = (Byte) meta.entries().get(MetadataDef.TextDisplay.TEXT_OPACITY.index()).value();
                     int op = Byte.toUnsignedInt(opByte);
@@ -247,11 +251,61 @@ class TextDisplayParticleTest {
 
         List<SendablePacket> join = new ArrayList<>();
         em.writeViewerJoinPackets(join);
-        assertEquals(6, join.size(), "3 spawns + 3 full metadata packets for late joiner");
+        assertEquals(9, join.size(), "3 spawns, 3 full metadata packets and 3 first moves for a late joiner");
 
         List<SendablePacket> leave = new ArrayList<>();
         em.writeViewerLeavePackets(leave);
         assertEquals(1, leave.size(), "single batched DestroyEntitiesPacket on viewer leave");
         assertEquals(3, assertInstanceOf(DestroyEntitiesPacket.class, leave.getFirst()).entityIds().size());
+    }
+
+    /**
+     * The client turns a camera-facing display before applying its transformation, so a
+     * translation there is in the camera's frame. A moving billboard particle must travel by
+     * moving its entity, in world space, with its translation left alone.
+     */
+    @Test
+    void billboardParticleMovesItsEntityInWorldSpace() {
+        ParticleEffect fx = effect("""
+                "minecraft:emitter_rate_instant": {"num_particles": 1},
+                "minecraft:emitter_lifetime_once": {"active_time": 0},
+                "minecraft:emitter_shape_point": {"direction": [-1, 0, 0]},
+                "minecraft:particle_initial_speed": 10,
+                "minecraft:particle_lifetime_expression": {"max_lifetime": 1.0},
+                "minecraft:particle_appearance_billboard": {"size": [0.2, 0.2], "facing_camera_mode": "rotate_xyz"},
+                "minecraft:particle_appearance_tinting": {"color": [1, 1, 1, 1]}
+                """, "\"minestom\": {\"particle\": \"text_display\", \"segment_ticks\": 2}");
+        EmitterInstance em = new EmitterInstance(fx, Map.of(), 1, null, null, null, fx.render(), true, new SplittableRandom(3));
+        em.setFrame(10, 64, 20, 0);
+
+        // The first step starts at once, aimed ahead: 2 ticks at 10 blocks a second is 1 block.
+        List<SendablePacket> first = em.tickPackets();
+        EntityPositionSyncPacket start = first.stream().filter(EntityPositionSyncPacket.class::isInstance)
+                .map(EntityPositionSyncPacket.class::cast).findFirst().orElseThrow();
+        assertEquals(9, start.position().endPosition().x(), 1e-6);
+        EntityMetaDataPacket meta = first.stream().filter(EntityMetaDataPacket.class::isInstance)
+                .map(EntityMetaDataPacket.class::cast).findFirst().orElseThrow();
+        assertEquals(2, meta.entries().get(MetadataDef.Display.POSITION_ROTATION_INTERPOLATION_DURATION.index()).value());
+
+        // A viewer who arrives now gets the same spawn and the same first step.
+        List<SendablePacket> join = new ArrayList<>();
+        em.writeViewerJoinPackets(join);
+        assertEquals(3, join.size());
+        assertEquals(9, ((EntityPositionSyncPacket) join.getLast()).position().endPosition().x(), 1e-6);
+
+        Point last = start.position().endPosition();
+        int updates = 0;
+        while (!em.isFinished()) {
+            for (SendablePacket pkt : em.tickPackets()) {
+                if (pkt instanceof EntityPositionSyncPacket move) last = move.position().endPosition();
+                // Nothing about how it looks changes, so nothing about how it looks is sent.
+                if (pkt instanceof EntityMetaDataPacket) updates++;
+            }
+        }
+        assertEquals(0, updates);
+        // It arrives where its lifetime says: 1 second at 10 blocks a second.
+        assertEquals(0, last.x(), 1e-6);
+        assertEquals(64, last.y(), 1e-6);
+        assertEquals(20, last.z(), 1e-6);
     }
 }

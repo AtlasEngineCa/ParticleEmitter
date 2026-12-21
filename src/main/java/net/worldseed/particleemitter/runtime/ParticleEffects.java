@@ -11,7 +11,9 @@ import net.minestom.server.entity.Player;
 import net.minestom.server.event.EventListener;
 import net.minestom.server.event.instance.InstanceUnregisterEvent;
 import net.minestom.server.instance.Instance;
+import net.minestom.server.network.packet.server.CachedPacket;
 import net.minestom.server.network.packet.server.SendablePacket;
+import net.minestom.server.network.packet.server.ServerPacket;
 import net.minestom.server.timer.Scheduler;
 import net.minestom.server.timer.Task;
 import net.minestom.server.timer.TaskSchedule;
@@ -76,6 +78,8 @@ public final class ParticleEffects implements AutoCloseable {
 
     private final Map<String, ParticleEffect> registry = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<Running> pending = new ConcurrentLinkedQueue<>();
+    /** Effects already reported for losing particles to their packet budget. */
+    private final Set<String> warnedDrops = ConcurrentHashMap.newKeySet();
     private final List<Running> active = new ArrayList<>();
     private final @Nullable Scheduler scheduler;
     private volatile @Nullable Task task;
@@ -413,9 +417,11 @@ public final class ParticleEffects implements AutoCloseable {
 
             // Deliver tick packets to continuing viewers, and full join state to newly entered viewers
             List<Player> joined = null;
+            // Encoded once, however many players see it.
+            List<SendablePacket> shared = syncedViewers.size() > 1 ? shared(packets) : packets;
             for (Player p : inRange) {
                 if (syncedViewers.contains(p)) {
-                    if (!packets.isEmpty()) p.sendPackets(packets);
+                    if (!packets.isEmpty()) p.sendPackets(shared);
                 } else {
                     if (joined == null) joined = new ArrayList<>();
                     joined.add(p);
@@ -429,9 +435,10 @@ public final class ParticleEffects implements AutoCloseable {
                         syncBuffer.add(pkt);
                     }
                 }
+                List<SendablePacket> join = joined.size() > 1 ? shared(syncBuffer) : syncBuffer;
                 for (Player p : joined) {
                     syncedViewers.add(p);
-                    if (!syncBuffer.isEmpty()) p.sendPackets(syncBuffer);
+                    if (!join.isEmpty()) p.sendPackets(join);
                 }
             }
 
@@ -440,6 +447,12 @@ public final class ParticleEffects implements AutoCloseable {
                 return false;
             }
             return true;
+        }
+
+        private static List<SendablePacket> shared(List<SendablePacket> packets) {
+            List<SendablePacket> out = new ArrayList<>(packets.size());
+            for (SendablePacket packet : packets) out.add(packet instanceof ServerPacket plain ? new CachedPacket(plain) : packet);
+            return out;
         }
 
         void detachViewers(List<SendablePacket> syncBuffer) {
@@ -470,6 +483,11 @@ public final class ParticleEffects implements AutoCloseable {
         void notifyComplete() {
             if (completed) return;
             completed = true;
+            if (emitter.droppedSpawns() > 0 && runtime.warnedDrops.add(emitter.effect().identifier())) {
+                LOGGER.log(System.Logger.Level.WARNING, "Particle effect '" + emitter.effect().identifier() + "' lost "
+                        + emitter.droppedSpawns() + " particles to its limit of " + emitter.settings().maxPacketsPerTick()
+                        + " packets a tick; raise max_packets_per_tick or PlayOptions.maxPacketsPerTick to see them all");
+            }
             for (Runnable cb : completionCallbacks) {
                 try {
                     cb.run();
