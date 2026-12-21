@@ -1,5 +1,6 @@
 package net.worldseed.particleemitter.molang;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -69,7 +70,7 @@ public final class MolangVariables {
 
     public void bindCurve(String name, MolangCurve curve) {
         int id = slot(name);
-        if (curves.length <= id) curves = java.util.Arrays.copyOf(curves, Math.max(id + 1, size()));
+        if (curves.length <= id) curves = Arrays.copyOf(curves, Math.max(id + 1, size()));
         curves[id] = curve;
     }
 
@@ -78,8 +79,6 @@ public final class MolangVariables {
     }
 
     public static boolean isBuiltIn(String name) {
-        String key = name.toLowerCase(Locale.ROOT);
-        for (String b : BUILT_INS) if (b.equals(key)) return true;
-        return false;
+        return Arrays.asList(BUILT_INS).contains(name.toLowerCase(Locale.ROOT));
     }
 }

@@ -1,8 +1,11 @@
 package net.worldseed.particleemitter.molang;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -18,6 +21,7 @@ import java.util.function.Consumer;
  */
 public final class MolangParser {
     private static final int MAX_LOOP_ITERATIONS = 1024;
+    private static final Set<String> TWO_CHAR_OPS = Set.of("==", "!=", "<=", ">=", "&&", "||", "??", "->");
     private static final double[] EMPTY_ARGS = new double[0];
 
     private final String source;
@@ -96,14 +100,10 @@ public final class MolangParser {
                 continue;
             }
             String two = i + 1 < n ? s.substring(i, i + 2) : "";
-            switch (two) {
-                case "==", "!=", "<=", ">=", "&&", "||", "??", "->" -> {
-                    out.add(new Token(TokenType.OP, two, 0, start));
-                    i += 2;
-                    continue;
-                }
-                default -> {
-                }
+            if (TWO_CHAR_OPS.contains(two)) {
+                out.add(new Token(TokenType.OP, two, 0, start));
+                i += 2;
+                continue;
             }
             if ("+-*/()?:,;<>!={}[]".indexOf(c) >= 0) {
                 out.add(new Token(TokenType.OP, String.valueOf(c), 0, start));
@@ -157,7 +157,7 @@ public final class MolangParser {
         List<MolangExpression> statements = new ArrayList<>();
         while (!at(TokenType.EOF) && !atOp("}")) {
             if (acceptOp(";")) continue;
-            statements.add(statement());
+            statements.add(expression(0));
             if (!acceptOp(";")) break;
         }
         if (statements.isEmpty()) return MolangExpression.ZERO;
@@ -188,10 +188,6 @@ public final class MolangParser {
             }
             return last;
         };
-    }
-
-    private MolangExpression statement() {
-        return expression(0);
     }
 
     private static final int PREC_ASSIGN = 1, PREC_TERNARY = 2, PREC_COALESCE = 3, PREC_OR = 4, PREC_AND = 5,
@@ -287,27 +283,10 @@ public final class MolangParser {
     }
 
     /** Wraps an expression and records whether it can be a variable target / null-coalesce source. */
-    private static final class Node {
-        final MolangExpression expr;
-        final int slot;
-        final boolean unknown;
-        final String queryName;
-        final MolangExpression[] queryArgs;
-
+    private record Node(MolangExpression expr, int slot, boolean unknown, @Nullable String queryName,
+                        MolangExpression @Nullable [] queryArgs) {
         Node(MolangExpression expr) {
             this(expr, -1, false, null, null);
-        }
-
-        Node(MolangExpression expr, int slot, boolean unknown) {
-            this(expr, slot, unknown, null, null);
-        }
-
-        Node(MolangExpression expr, int slot, boolean unknown, String queryName, MolangExpression[] queryArgs) {
-            this.expr = expr;
-            this.slot = slot;
-            this.unknown = unknown;
-            this.queryName = queryName;
-            this.queryArgs = queryArgs;
         }
     }
 
@@ -318,19 +297,15 @@ public final class MolangParser {
 
     private Node unary() {
         if (acceptOp("-")) {
-            MolangExpression e = unaryExpr();
+            MolangExpression e = unary().expr;
             return fold(new Node(ctx -> -e.evaluate(ctx)), e);
         }
-        if (acceptOp("+")) return new Node(unaryExpr());
+        if (acceptOp("+")) return new Node(unary().expr);
         if (acceptOp("!")) {
-            MolangExpression e = unaryExpr();
+            MolangExpression e = unary().expr;
             return fold(new Node(ctx -> e.evaluate(ctx) == 0 ? 1 : 0), e);
         }
         return primary();
-    }
-
-    private MolangExpression unaryExpr() {
-        return unary().expr;
     }
 
     private Node primary() {
@@ -396,7 +371,7 @@ public final class MolangParser {
                 expectOp("(");
                 MolangExpression countExpr = expression(0);
                 expectOp(",");
-                MolangExpression bodyExpr = statement();
+                MolangExpression bodyExpr = expression(0);
                 expectOp(")");
                 return new Node(ctx -> {
                     int n = (int) Math.min(MAX_LOOP_ITERATIONS, Math.max(0, Math.floor(countExpr.evaluate(ctx))));
@@ -408,9 +383,7 @@ public final class MolangParser {
                             ctx.breaking = false;
                             break;
                         }
-                        if (ctx.continuing) {
-                            ctx.continuing = false;
-                        }
+                        ctx.continuing = false;
                     }
                     return last;
                 });
@@ -423,8 +396,7 @@ public final class MolangParser {
         String member = dot < 0 ? name : name.substring(dot + 1);
 
         List<MolangExpression> args = null;
-        if (atOp("(")) {
-            next();
+        if (acceptOp("(")) {
             args = new ArrayList<>();
             if (!acceptOp(")")) {
                 do {
@@ -438,7 +410,7 @@ public final class MolangParser {
             case "variable", "v", "temp", "t", "context", "c" -> {
                 if (args != null) throw error("variables cannot be called: " + name);
                 int slot = variables.slot(member);
-                return new Node(ctx -> ctx.get(slot), slot, false);
+                return new Node(ctx -> ctx.get(slot), slot, false, null, null);
             }
             case "math" -> {
                 MolangExpression fn = MolangFunctions.resolve(member, args == null ? List.of() : args, warnings, source);
@@ -458,7 +430,7 @@ public final class MolangParser {
             }
             default -> {
                 warnings.accept("Unknown identifier '" + name + "' (evaluates to 0) in: " + source);
-                return new Node(MolangExpression.ZERO, -1, true);
+                return new Node(MolangExpression.ZERO, -1, true, null, null);
             }
         }
     }

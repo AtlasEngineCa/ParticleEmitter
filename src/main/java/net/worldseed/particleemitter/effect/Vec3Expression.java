@@ -17,7 +17,7 @@ public record Vec3Expression(MolangExpression x, MolangExpression y, MolangExpre
         return isZero(x) && isZero(y) && isZero(z);
     }
 
-    private static boolean isZero(MolangExpression e) {
+    static boolean isZero(MolangExpression e) {
         return e.isConstant() && e.evaluate(null) == 0;
     }
 }

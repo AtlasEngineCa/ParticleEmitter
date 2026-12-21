@@ -4,11 +4,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import net.worldseed.particleemitter.molang.MolangContext;
 import net.worldseed.particleemitter.molang.MolangCurve;
 import net.worldseed.particleemitter.molang.MolangException;
 import net.worldseed.particleemitter.molang.MolangExpression;
 import net.worldseed.particleemitter.molang.MolangParser;
 import net.worldseed.particleemitter.molang.MolangVariables;
+import net.worldseed.particleemitter.render.ParticleBackend;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -34,8 +36,7 @@ final class ParticleEffectParser {
     }
 
     private ParticleEffect read(JsonObject root) {
-        String formatVersion = root.has("format_version") && root.get("format_version").isJsonPrimitive()
-                ? root.get("format_version").getAsString() : "1.10.0";
+        String formatVersion = string(root, "format_version", "1.10.0");
         JsonObject effect = object(root, "particle_effect");
         if (effect == null) throw new IllegalArgumentException("Missing 'particle_effect'");
         JsonObject description = object(effect, "description");
@@ -52,12 +53,10 @@ final class ParticleEffectParser {
 
             Map<String, ParticleEvent.Action> events = readEvents(object(effect, "events"));
 
-            component = "emitter_local_space";
             JsonObject ls = comp(components, "emitter_local_space");
             LocalSpace localSpace = ls == null ? LocalSpace.WORLD
                     : new LocalSpace(bool(ls, "position"), bool(ls, "rotation"), bool(ls, "velocity"));
 
-            component = "emitter_initialization";
             JsonObject init = comp(components, "emitter_initialization");
             MolangExpression creation = init == null ? MolangExpression.ZERO : expr(init.get("creation_expression"), 0);
             MolangExpression update = init == null ? MolangExpression.ZERO : expr(init.get("per_update_expression"), 0);
@@ -67,13 +66,11 @@ final class ParticleEffectParser {
             EmitterShape shape = readShape(components);
             ParticleEvent.EmitterEvents emitterEvents = readEmitterEvents(components);
 
-            component = "particle_initialization";
             JsonObject pinit = comp(components, "particle_initialization");
             MolangExpression pCreate = pinit == null ? MolangExpression.ZERO : expr(pinit.get("creation_expression"), 0);
             MolangExpression pUpdate = pinit == null ? MolangExpression.ZERO : expr(pinit.get("per_update_expression"), 0);
             MolangExpression pRender = pinit == null ? MolangExpression.ZERO : expr(pinit.get("per_render_expression"), 0);
 
-            component = "particle_lifetime_expression";
             JsonObject life = comp(components, "particle_lifetime_expression");
             MolangExpression maxLifetime = null, expiration = null;
             if (life != null) {
@@ -91,18 +88,16 @@ final class ParticleEffectParser {
             ParticleCollision collision = readCollision(components);
             ParticleBillboard billboard = readBillboard(components);
 
-            component = "particle_appearance_tinting";
             JsonObject tinting = comp(components, "particle_appearance_tinting");
             ParticleTint tint = tinting == null || !tinting.has("color") ? ParticleTint.WHITE : readTint(tinting.get("color"));
 
-            component = "particle_appearance_lighting";
             boolean lit = components.has("minecraft:particle_appearance_lighting");
 
             component = "description.minestom";
             JsonObject minestom = description == null ? null : object(description, "minestom");
             RenderSettings render = readRender(minestom);
             MolangExpression altWhen = minestom != null && minestom.has("alt_when") ? expr(minestom.get("alt_when"), 0) : null;
-            if (render.altParticle() != null) net.worldseed.particleemitter.render.ParticleBackend.of(render.altParticle());
+            if (render.altParticle() != null) ParticleBackend.of(render.altParticle()); // fail here if it does not exist
 
             return new ParticleEffect(identifier, formatVersion, renderParameters, variables, warnings,
                     localSpace, creation, update, rate, lifetime, shape, emitterEvents,
@@ -121,18 +116,15 @@ final class ParticleEffectParser {
     private RenderParameters readRenderParameters(@Nullable JsonObject description) {
         JsonObject brp = description == null ? null : object(description, "basic_render_parameters");
         if (brp == null) return RenderParameters.DEFAULT;
-        String material = brp.has("material") && brp.get("material").isJsonPrimitive()
-                ? brp.get("material").getAsString() : RenderParameters.DEFAULT.material();
-        String texture = brp.has("texture") && brp.get("texture").isJsonPrimitive()
-                ? brp.get("texture").getAsString() : RenderParameters.DEFAULT.texture();
-        return new RenderParameters(material, texture);
+        return new RenderParameters(string(brp, "material", RenderParameters.DEFAULT.material()),
+                string(brp, "texture", RenderParameters.DEFAULT.texture()));
     }
 
     private void readCurves(JsonObject curves) {
         for (Map.Entry<String, JsonElement> entry : curves.entrySet()) {
             component = "curves." + entry.getKey();
             JsonObject c = entry.getValue().getAsJsonObject();
-            String name = net.worldseed.particleemitter.molang.MolangContext.stripPrefix(entry.getKey());
+            String name = MolangContext.stripPrefix(entry.getKey());
             MolangCurve.Type type = MolangCurve.Type.of(c.has("type") ? c.get("type").getAsString() : "linear");
             MolangExpression input = expr(c.get("input"), 0);
             MolangExpression range = expr(c.get("horizontal_range"), 1);
@@ -177,9 +169,10 @@ final class ParticleEffectParser {
 
     private @Nullable ParticleEvent.Action readEventAction(JsonObject obj) {
         List<ParticleEvent.Action> actions = new ArrayList<>();
-        if (obj.has("sequence") && obj.get("sequence").isJsonArray()) {
+        JsonArray sequence = array(obj, "sequence");
+        if (sequence != null) {
             List<ParticleEvent.Action> seq = new ArrayList<>();
-            for (JsonElement el : obj.getAsJsonArray("sequence")) {
+            for (JsonElement el : sequence) {
                 if (el.isJsonObject()) {
                     ParticleEvent.Action a = readEventAction(el.getAsJsonObject());
                     if (a != null) seq.add(a);
@@ -187,9 +180,10 @@ final class ParticleEffectParser {
             }
             if (!seq.isEmpty()) actions.add(new ParticleEvent.Action.Sequence(seq));
         }
-        if (obj.has("randomize") && obj.get("randomize").isJsonArray()) {
+        JsonArray randomize = array(obj, "randomize");
+        if (randomize != null) {
             List<ParticleEvent.Action.WeightedOption> opts = new ArrayList<>();
-            for (JsonElement el : obj.getAsJsonArray("randomize")) {
+            for (JsonElement el : randomize) {
                 if (!el.isJsonObject()) continue;
                 JsonObject o = el.getAsJsonObject();
                 double weight = o.has("weight") && o.get("weight").isJsonPrimitive() ? o.get("weight").getAsDouble() : 1.0;
@@ -198,24 +192,20 @@ final class ParticleEffectParser {
             }
             if (!opts.isEmpty()) actions.add(new ParticleEvent.Action.Randomize(opts));
         }
-        if (obj.has("particle_effect") && obj.get("particle_effect").isJsonObject()) {
-            JsonObject pe = obj.getAsJsonObject("particle_effect");
+        JsonObject pe = object(obj, "particle_effect");
+        if (pe != null) {
             String effectId = pe.has("effect") ? pe.get("effect").getAsString() : "";
-            ParticleEvent.SpawnType type = ParticleEvent.SpawnType.of(
-                    pe.has("type") && pe.get("type").isJsonPrimitive() ? pe.get("type").getAsString() : null);
+            ParticleEvent.SpawnType type = ParticleEvent.SpawnType.of(string(pe, "type", ""));
             MolangExpression pre = pe.has("pre_effect_expression") ? expr(pe.get("pre_effect_expression"), 0) : null;
             if (!effectId.isBlank()) actions.add(new ParticleEvent.Action.SpawnParticle(effectId, type, pre));
         }
-        if (obj.has("sound_effect") && obj.get("sound_effect").isJsonObject()) {
-            JsonObject se = obj.getAsJsonObject("sound_effect");
+        JsonObject se = object(obj, "sound_effect");
+        if (se != null) {
             String sound = se.has("event_name") ? se.get("event_name").getAsString() : "";
             if (!sound.isBlank()) actions.add(new ParticleEvent.Action.PlaySound(sound));
         }
-        if (obj.has("expression")) {
-            actions.add(new ParticleEvent.Action.RunExpression(expr(obj.get("expression"), 0)));
-        } else if (obj.has("node_expression")) {
-            actions.add(new ParticleEvent.Action.RunExpression(expr(obj.get("node_expression"), 0)));
-        }
+        JsonElement expression = obj.get(obj.has("expression") ? "expression" : "node_expression");
+        if (expression != null) actions.add(new ParticleEvent.Action.RunExpression(expr(expression, 0)));
         if (actions.isEmpty()) return null;
         return actions.size() == 1 ? actions.getFirst() : new ParticleEvent.Action.Sequence(actions);
     }
@@ -223,14 +213,14 @@ final class ParticleEffectParser {
     private ParticleEvent.EmitterEvents readEmitterEvents(JsonObject components) {
         JsonObject o = comp(components, "emitter_lifetime_events");
         if (o == null) return ParticleEvent.EmitterEvents.EMPTY;
-        component = "emitter_lifetime_events";
         List<String> creation = readStringList(o.get("creation_event"));
         List<String> expiration = readStringList(o.get("expiration_event"));
         TreeMap<Double, List<String>> timeline = readEventMap(object(o, "timeline"));
         TreeMap<Double, List<String>> travel = readEventMap(object(o, "travel_distance_events"));
         List<ParticleEvent.LoopingTravelEvent> loopingTravel = new ArrayList<>();
-        if (o.has("looping_travel_distance_events") && o.get("looping_travel_distance_events").isJsonArray()) {
-            for (JsonElement el : o.getAsJsonArray("looping_travel_distance_events")) {
+        JsonArray looping = array(o, "looping_travel_distance_events");
+        if (looping != null) {
+            for (JsonElement el : looping) {
                 if (!el.isJsonObject()) continue;
                 JsonObject lo = el.getAsJsonObject();
                 double dist = lo.has("distance") && lo.get("distance").isJsonPrimitive() ? lo.get("distance").getAsDouble() : 0;
@@ -244,7 +234,6 @@ final class ParticleEffectParser {
     private ParticleEvent.ParticleEvents readParticleEvents(JsonObject components) {
         JsonObject o = comp(components, "particle_lifetime_events");
         if (o == null) return ParticleEvent.ParticleEvents.EMPTY;
-        component = "particle_lifetime_events";
         List<String> creation = readStringList(o.get("creation_event"));
         List<String> expiration = readStringList(o.get("expiration_event"));
         TreeMap<Double, List<String>> timeline = readEventMap(object(o, "timeline"));
@@ -280,15 +269,12 @@ final class ParticleEffectParser {
     private EmitterRate readRate(JsonObject components) {
         JsonObject o;
         if ((o = comp(components, "emitter_rate_instant")) != null) {
-            component = "emitter_rate_instant";
             return new EmitterRate.Instant(expr(o.get("num_particles"), 10));
         }
         if ((o = comp(components, "emitter_rate_steady")) != null) {
-            component = "emitter_rate_steady";
             return new EmitterRate.Steady(expr(o.get("spawn_rate"), 1), expr(o.get("max_particles"), 50));
         }
         if ((o = comp(components, "emitter_rate_manual")) != null) {
-            component = "emitter_rate_manual";
             return new EmitterRate.Manual(expr(o.get("max_particles"), 50));
         }
         return new EmitterRate.Instant(MolangExpression.constant(10));
@@ -297,15 +283,12 @@ final class ParticleEffectParser {
     private EmitterLifetime readLifetime(JsonObject components) {
         JsonObject o;
         if ((o = comp(components, "emitter_lifetime_once")) != null) {
-            component = "emitter_lifetime_once";
             return new EmitterLifetime.Once(expr(o.get("active_time"), 10));
         }
         if ((o = comp(components, "emitter_lifetime_looping")) != null) {
-            component = "emitter_lifetime_looping";
             return new EmitterLifetime.Looping(expr(o.get("active_time"), 10), expr(o.get("sleep_time"), 0));
         }
         if ((o = comp(components, "emitter_lifetime_expression")) != null) {
-            component = "emitter_lifetime_expression";
             return new EmitterLifetime.Expression(expr(o.get("activation_expression"), 1), expr(o.get("expiration_expression"), 0));
         }
         return new EmitterLifetime.Looping(MolangExpression.ONE, MolangExpression.ZERO);
@@ -313,24 +296,17 @@ final class ParticleEffectParser {
 
     private EmitterShape readShape(JsonObject components) {
         JsonObject o;
-        if ((o = comp(components, "emitter_shape_point")) != null) {
-            component = "emitter_shape_point";
-            return new EmitterShape.Point(vec(o.get("offset")), o.has("direction") && o.get("direction").isJsonArray() ? vec(o.get("direction")) : null);
-        }
-        if ((o = comp(components, "emitter_shape_custom")) != null) {
-            component = "emitter_shape_custom";
-            return new EmitterShape.Point(vec(o.get("offset")), o.has("direction") && o.get("direction").isJsonArray() ? vec(o.get("direction")) : null);
+        if ((o = comp(components, "emitter_shape_point")) != null || (o = comp(components, "emitter_shape_custom")) != null) {
+            JsonArray direction = array(o, "direction");
+            return new EmitterShape.Point(vec(o.get("offset")), direction == null ? null : vec(direction));
         }
         if ((o = comp(components, "emitter_shape_sphere")) != null) {
-            component = "emitter_shape_sphere";
             return new EmitterShape.Sphere(vec(o.get("offset")), expr(o.get("radius"), 1), bool(o, "surface_only"), direction(o));
         }
         if ((o = comp(components, "emitter_shape_box")) != null) {
-            component = "emitter_shape_box";
             return new EmitterShape.Box(vec(o.get("offset")), vec(o.get("half_dimensions")), bool(o, "surface_only"), direction(o));
         }
         if ((o = comp(components, "emitter_shape_disc")) != null) {
-            component = "emitter_shape_disc";
             Vec3Expression normal = null;
             JsonElement p = o.get("plane_normal");
             if (p != null) {
@@ -345,7 +321,6 @@ final class ParticleEffectParser {
             return new EmitterShape.Disc(vec(o.get("offset")), expr(o.get("radius"), 1), normal, bool(o, "surface_only"), direction(o));
         }
         if ((o = comp(components, "emitter_shape_entity_aabb")) != null) {
-            component = "emitter_shape_entity_aabb";
             return new EmitterShape.EntityAabb(bool(o, "surface_only"), direction(o));
         }
         return new EmitterShape.Point(Vec3Expression.ZERO, null);
@@ -355,10 +330,8 @@ final class ParticleEffectParser {
         JsonElement d = o.get("direction");
         if (d == null) return EmitterShape.Direction.OUTWARDS;
         if (d.isJsonArray()) return new EmitterShape.Direction(EmitterShape.DirectionMode.CUSTOM, vec(d));
-        return switch (d.getAsString().toLowerCase(Locale.ROOT)) {
-            case "inwards" -> new EmitterShape.Direction(EmitterShape.DirectionMode.INWARDS, null);
-            default -> EmitterShape.Direction.OUTWARDS;
-        };
+        return d.getAsString().equalsIgnoreCase("inwards")
+                ? new EmitterShape.Direction(EmitterShape.DirectionMode.INWARDS, null) : EmitterShape.Direction.OUTWARDS;
     }
 
     // ------------------------------------------------------------------ particle components
@@ -378,7 +351,7 @@ final class ParticleEffectParser {
         return set;
     }
 
-    static String normalizeBlockId(String id) {
+    private static String normalizeBlockId(String id) {
         String s = id.trim().toLowerCase(Locale.ROOT);
         return s.contains(":") ? s : "minecraft:" + s;
     }
@@ -403,12 +376,10 @@ final class ParticleEffectParser {
             else scalar = expr(speed, 0);
         }
 
-        component = "particle_initial_spin";
         JsonObject spin = comp(components, "particle_initial_spin");
         MolangExpression initialRot = spin == null ? MolangExpression.ZERO : expr(spin.get("rotation"), 0);
         MolangExpression initialRotRate = spin == null ? MolangExpression.ZERO : expr(spin.get("rotation_rate"), 0);
 
-        component = "particle_motion_dynamic";
         JsonObject dyn = comp(components, "particle_motion_dynamic");
         Vec3Expression accel = Vec3Expression.ZERO;
         MolangExpression drag = MolangExpression.ZERO;
@@ -421,7 +392,6 @@ final class ParticleEffectParser {
             rotDrag = expr(dyn.get("rotation_drag_coefficient"), 0);
         }
 
-        component = "particle_motion_parametric";
         JsonObject par = comp(components, "particle_motion_parametric");
         Vec3Expression relative = par != null && par.has("relative_position") ? vec(par.get("relative_position")) : null;
         Vec3Expression parDir = par != null && par.has("direction") ? vec(par.get("direction")) : null;
@@ -434,20 +404,17 @@ final class ParticleEffectParser {
     private @Nullable ParticleCollision readCollision(JsonObject components) {
         JsonObject o = comp(components, "particle_motion_collision");
         if (o == null) return null;
-        component = "particle_motion_collision";
-        MolangExpression enabled = o.has("enabled") ? expr(o.get("enabled"), 1) : MolangExpression.ONE;
+        MolangExpression enabled = expr(o.get("enabled"), 1);
         double drag = number(o, "collision_drag", 0);
         double restitution = number(o, "coefficient_of_restitution", 0);
         double radius = number(o, "collision_radius", 0.1);
         boolean expire = bool(o, "expire_on_contact");
         List<ParticleCollision.CollisionEvent> events = new ArrayList<>();
-        JsonElement evEl = o.get("events");
-        if (evEl != null) {
-            if (evEl.isJsonArray()) {
-                for (JsonElement e : evEl.getAsJsonArray()) readCollisionEvent(e, events);
-            } else if (evEl.isJsonObject()) {
-                readCollisionEvent(evEl, events);
-            }
+        JsonArray list = array(o, "events");
+        if (list != null) {
+            for (JsonElement e : list) readCollisionEvent(e, events);
+        } else if (o.has("events")) {
+            readCollisionEvent(o.get("events"), events);
         }
         return new ParticleCollision(enabled, drag, restitution, radius, expire, events);
     }
@@ -462,7 +429,6 @@ final class ParticleEffectParser {
     }
 
     private ParticleBillboard readBillboard(JsonObject components) {
-        component = "particle_appearance_billboard";
         JsonObject b = comp(components, "particle_appearance_billboard");
         if (b == null) return ParticleBillboard.DEFAULT;
 
@@ -471,23 +437,19 @@ final class ParticleEffectParser {
             JsonElement s = b.get("size");
             if (s.isJsonArray()) {
                 JsonArray a = s.getAsJsonArray();
-                sx = expr(a.size() > 0 ? a.get(0) : null, 0.1);
-                sy = expr(a.size() > 1 ? a.get(1) : null, 0.1);
+                sx = element(a, 0, 0.1);
+                sy = element(a, 1, 0.1);
             } else {
                 sx = sy = expr(s, 0.1);
             }
         }
 
-        ParticleBillboard.FacingMode facing = ParticleBillboard.FacingMode.of(
-                b.has("facing_camera_mode") && b.get("facing_camera_mode").isJsonPrimitive()
-                        ? b.get("facing_camera_mode").getAsString() : null);
+        ParticleBillboard.FacingMode facing = ParticleBillboard.FacingMode.of(string(b, "facing_camera_mode", ""));
 
         ParticleBillboard.DirectionSpec dirSpec = ParticleBillboard.DirectionSpec.DEFAULT;
         JsonObject dirObj = object(b, "direction");
         if (dirObj != null) {
-            String modeStr = dirObj.has("mode") && dirObj.get("mode").isJsonPrimitive()
-                    ? dirObj.get("mode").getAsString().toLowerCase(Locale.ROOT) : "derive_from_velocity";
-            ParticleBillboard.DirectionMode mode = modeStr.equals("custom_direction")
+            ParticleBillboard.DirectionMode mode = string(dirObj, "mode", "").equalsIgnoreCase("custom_direction")
                     ? ParticleBillboard.DirectionMode.CUSTOM_DIRECTION
                     : ParticleBillboard.DirectionMode.DERIVE_FROM_VELOCITY;
             double threshold = number(dirObj, "min_speed_threshold", 0.01);
@@ -495,62 +457,32 @@ final class ParticleEffectParser {
             dirSpec = new ParticleBillboard.DirectionSpec(mode, threshold, customDir);
         }
 
-        ParticleBillboard.UvSpec uvSpec = null;
-        JsonObject uv = object(b, "uv");
-        if (uv != null) {
-            int texW = (int) Math.max(1, Math.round(number(uv, "texture_width", 16)));
-            int texH = (int) Math.max(1, Math.round(number(uv, "texture_height", 16)));
-            ParticleBillboard.FlipbookUv flipbook = null;
-            ParticleBillboard.StaticUv staticUv = null;
-            JsonObject fb = object(uv, "flipbook");
-            if (fb != null) {
-                MolangExpression baseU = MolangExpression.ZERO, baseV = MolangExpression.ZERO;
-                if (fb.has("base_UV") && fb.get("base_UV").isJsonArray()) {
-                    JsonArray a = fb.getAsJsonArray("base_UV");
-                    baseU = expr(a.size() > 0 ? a.get(0) : null, 0);
-                    baseV = expr(a.size() > 1 ? a.get(1) : null, 0);
-                }
-                double sizeU = texW, sizeV = texH;
-                if (fb.has("size_UV") && fb.get("size_UV").isJsonArray()) {
-                    JsonArray a = fb.getAsJsonArray("size_UV");
-                    if (a.size() > 0) sizeU = a.get(0).getAsDouble();
-                    if (a.size() > 1) sizeV = a.get(1).getAsDouble();
-                }
-                double stepU = 0, stepV = 0;
-                if (fb.has("step_UV") && fb.get("step_UV").isJsonArray()) {
-                    JsonArray a = fb.getAsJsonArray("step_UV");
-                    if (a.size() > 0) stepU = a.get(0).getAsDouble();
-                    if (a.size() > 1) stepV = a.get(1).getAsDouble();
-                }
-                double fps = number(fb, "frames_per_second", 1);
-                MolangExpression maxFrame = expr(fb.get("max_frame"), 1);
-                boolean stretch = bool(fb, "stretch_to_lifetime");
-                boolean loop = bool(fb, "loop");
-                flipbook = new ParticleBillboard.FlipbookUv(baseU, baseV, sizeU, sizeV, stepU, stepV, fps, maxFrame, stretch, loop);
-            } else if (uv.has("uv") || uv.has("uv_size")) {
-                MolangExpression u = MolangExpression.ZERO, v = MolangExpression.ZERO;
-                MolangExpression su = MolangExpression.constant(texW), sv = MolangExpression.constant(texH);
-                if (uv.has("uv") && uv.get("uv").isJsonArray()) {
-                    JsonArray a = uv.getAsJsonArray("uv");
-                    u = expr(a.size() > 0 ? a.get(0) : null, 0);
-                    v = expr(a.size() > 1 ? a.get(1) : null, 0);
-                }
-                if (uv.has("uv_size") && uv.get("uv_size").isJsonArray()) {
-                    JsonArray a = uv.getAsJsonArray("uv_size");
-                    su = expr(a.size() > 0 ? a.get(0) : null, texW);
-                    sv = expr(a.size() > 1 ? a.get(1) : null, texH);
-                }
-                staticUv = new ParticleBillboard.StaticUv(u, v, su, sv);
-            }
-            uvSpec = new ParticleBillboard.UvSpec(texW, texH, staticUv, flipbook);
-        }
+        return new ParticleBillboard(sx, sy, facing, dirSpec, readUv(object(b, "uv")));
+    }
 
-        return new ParticleBillboard(sx, sy, facing, dirSpec, uvSpec);
+    private ParticleBillboard.@Nullable UvSpec readUv(@Nullable JsonObject uv) {
+        if (uv == null) return null;
+        int texW = (int) Math.max(1, Math.round(number(uv, "texture_width", 16)));
+        int texH = (int) Math.max(1, Math.round(number(uv, "texture_height", 16)));
+        ParticleBillboard.FlipbookUv flipbook = null;
+        ParticleBillboard.StaticUv staticUv = null;
+        JsonObject fb = object(uv, "flipbook");
+        if (fb != null) {
+            JsonArray base = arrayOrEmpty(fb, "base_UV"), size = arrayOrEmpty(fb, "size_UV"), step = arrayOrEmpty(fb, "step_UV");
+            flipbook = new ParticleBillboard.FlipbookUv(element(base, 0, 0), element(base, 1, 0),
+                    number(size, 0, texW), number(size, 1, texH), number(step, 0, 0), number(step, 1, 0),
+                    number(fb, "frames_per_second", 1), expr(fb.get("max_frame"), 1),
+                    bool(fb, "stretch_to_lifetime"), bool(fb, "loop"));
+        } else if (uv.has("uv") || uv.has("uv_size")) {
+            JsonArray at = arrayOrEmpty(uv, "uv"), size = arrayOrEmpty(uv, "uv_size");
+            staticUv = new ParticleBillboard.StaticUv(element(at, 0, 0), element(at, 1, 0),
+                    element(size, 0, texW), element(size, 1, texH));
+        }
+        return new ParticleBillboard.UvSpec(texW, texH, staticUv, flipbook);
     }
 
     private ParticleTint readTint(JsonElement color) {
-        if (color.isJsonArray()) return solid(color);
-        if (color.isJsonPrimitive()) return hex(color.getAsString());
+        if (!color.isJsonObject()) return solid(color);
         JsonObject o = color.getAsJsonObject();
         MolangExpression interpolant = expr(o.get("interpolant"), 0);
         TreeMap<Double, ParticleTint.Solid> stops = new TreeMap<>();
@@ -569,20 +501,12 @@ final class ParticleEffectParser {
     }
 
     private ParticleTint.Solid solid(JsonElement e) {
-        if (e.isJsonPrimitive() && e.getAsJsonPrimitive().isString() && e.getAsString().trim().startsWith("#"))
-            return hex(e.getAsString());
-        if (e.isJsonArray()) {
-            JsonArray a = e.getAsJsonArray();
-            return new ParticleTint.Solid(
-                    expr(a.size() > 0 ? a.get(0) : null, 1),
-                    expr(a.size() > 1 ? a.get(1) : null, 1),
-                    expr(a.size() > 2 ? a.get(2) : null, 1),
-                    expr(a.size() > 3 ? a.get(3) : null, 1));
-        }
-        return hex(e.getAsString());
+        if (!e.isJsonArray()) return hex(e.getAsString());
+        JsonArray a = e.getAsJsonArray();
+        return new ParticleTint.Solid(element(a, 0, 1), element(a, 1, 1), element(a, 2, 1), element(a, 3, 1));
     }
 
-    static ParticleTint.Solid hex(String s) {
+    private static ParticleTint.Solid hex(String s) {
         s = s.trim();
         if (s.startsWith("#")) s = s.substring(1);
         double a = 1.0;
@@ -619,10 +543,31 @@ final class ParticleEffectParser {
         return e != null && e.isJsonObject() ? e.getAsJsonObject() : null;
     }
 
-    private static @Nullable JsonObject comp(JsonObject components, String name) {
+    /** The component as an object, or null if the effect lacks it. Errors from here on name it. */
+    private @Nullable JsonObject comp(JsonObject components, String name) {
         JsonElement e = components.get("minecraft:" + name);
         if (e == null) return null;
+        component = name;
         return e.isJsonObject() ? e.getAsJsonObject() : new JsonObject();
+    }
+
+    private static @Nullable JsonArray array(JsonObject o, String key) {
+        JsonElement e = o.get(key);
+        return e != null && e.isJsonArray() ? e.getAsJsonArray() : null;
+    }
+
+    private static JsonArray arrayOrEmpty(JsonObject o, String key) {
+        JsonArray a = array(o, key);
+        return a == null ? new JsonArray() : a;
+    }
+
+    private static double number(JsonArray a, int i, double fallback) {
+        return i < a.size() ? a.get(i).getAsDouble() : fallback;
+    }
+
+    private static String string(JsonObject o, String key, String fallback) {
+        JsonElement e = o.get(key);
+        return e != null && e.isJsonPrimitive() ? e.getAsString() : fallback;
     }
 
     private static boolean bool(JsonObject o, String key) {
@@ -648,6 +593,10 @@ final class ParticleEffectParser {
         throw new IllegalArgumentException("Expected a number or Molang string but got " + e);
     }
 
+    private MolangExpression element(JsonArray a, int i, double fallback) {
+        return expr(i < a.size() ? a.get(i) : null, fallback);
+    }
+
     private Vec3Expression vec(@Nullable JsonElement e) {
         if (e == null || e.isJsonNull()) return Vec3Expression.ZERO;
         if (!e.isJsonArray()) {
@@ -655,6 +604,6 @@ final class ParticleEffectParser {
             return new Vec3Expression(v, v, v);
         }
         JsonArray a = e.getAsJsonArray();
-        return new Vec3Expression(expr(a.size() > 0 ? a.get(0) : null, 0), expr(a.size() > 1 ? a.get(1) : null, 0), expr(a.size() > 2 ? a.get(2) : null, 0));
+        return new Vec3Expression(element(a, 0, 0), element(a, 1, 0), element(a, 2, 0));
     }
 }

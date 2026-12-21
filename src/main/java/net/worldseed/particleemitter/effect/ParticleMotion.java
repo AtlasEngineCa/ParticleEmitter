@@ -46,18 +46,17 @@ public record ParticleMotion(
     }
 
     public boolean dynamic() {
-        return !acceleration.isConstantZero() || !(drag.isConstant() && drag.evaluate(null) == 0);
+        return !acceleration.isConstantZero() || !Vec3Expression.isZero(drag);
     }
 
     public boolean dynamicRotation() {
-        return !(rotationAcceleration.isConstant() && rotationAcceleration.evaluate(null) == 0)
-                || !(rotationDrag.isConstant() && rotationDrag.evaluate(null) == 0);
+        return !Vec3Expression.isZero(rotationAcceleration) || !Vec3Expression.isZero(rotationDrag);
     }
 
     public boolean hasSpin() {
         return parametricRotation != null
-                || !(initialRotation.isConstant() && initialRotation.evaluate(null) == 0)
-                || !(initialRotationRate.isConstant() && initialRotationRate.evaluate(null) == 0)
+                || !Vec3Expression.isZero(initialRotation)
+                || !Vec3Expression.isZero(initialRotationRate)
                 || dynamicRotation();
     }
 }

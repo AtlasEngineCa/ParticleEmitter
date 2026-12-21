@@ -3,6 +3,7 @@ package net.worldseed.particleemitter.molang;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.SplittableRandom;
 import java.util.random.RandomGenerator;
 
@@ -36,7 +37,7 @@ public final class MolangContext {
     boolean breaking;
     boolean continuing;
 
-    // query state written by the runtime
+    // query state, set by whoever owns the context
     private double deltaTime = 0.05;
     private double groundSpeed;
     private double verticalSpeed;
@@ -201,7 +202,7 @@ public final class MolangContext {
     }
 
     public static String stripPrefix(String name) {
-        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        String lower = name.toLowerCase(Locale.ROOT);
         if (lower.startsWith("variable.")) return name.substring(9);
         if (lower.startsWith("v.")) return name.substring(2);
         return name;

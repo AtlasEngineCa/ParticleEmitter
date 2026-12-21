@@ -12,7 +12,7 @@ import java.util.random.RandomGenerator;
  * {@code variable.particle_random_*} as well as emitter variables.
  */
 public sealed interface EmitterShape {
-    /** Direction mode; {@code custom} is used when {@code direction} is a vector. */
+    /** {@code CUSTOM} is used when {@code direction} is a vector. */
     enum DirectionMode {OUTWARDS, INWARDS, CUSTOM}
 
     record Direction(DirectionMode mode, @Nullable Vec3Expression custom) {
@@ -58,21 +58,14 @@ public sealed interface EmitterShape {
             double[] center = new double[3], half = new double[3];
             offset.evaluate(ctx, center);
             halfDimensions.evaluate(ctx, half);
-            sampleBox(ctx.random(), center, half, surfaceOnly, pos);
-            double[] out = {pos[0] - center[0], pos[1] - center[1], pos[2] - center[2]};
-            normalizeOrRandom(ctx.random(), out);
-            applyDirection(ctx, direction, dir, out);
+            sampleBox(ctx, center, half, surfaceOnly, direction, pos, dir);
         }
     }
 
     record EntityAabb(boolean surfaceOnly, Direction direction) implements EmitterShape {
         @Override
         public void sample(MolangContext ctx, double[] entity, double[] pos, double[] dir) {
-            double[] center = {0, entity[1], 0};
-            sampleBox(ctx.random(), center, entity, surfaceOnly, pos);
-            double[] out = {pos[0] - center[0], pos[1] - center[1], pos[2] - center[2]};
-            normalizeOrRandom(ctx.random(), out);
-            applyDirection(ctx, direction, dir, out);
+            sampleBox(ctx, new double[]{0, entity[1], 0}, entity, surfaceOnly, direction, pos, dir);
         }
     }
 
@@ -115,13 +108,18 @@ public sealed interface EmitterShape {
 
     // ------------------------------------------------------------------ helpers
 
-    private static void sampleBox(RandomGenerator rng, double[] center, double[] half, boolean surfaceOnly, double[] pos) {
+    private static void sampleBox(MolangContext ctx, double[] center, double[] half, boolean surfaceOnly, Direction direction,
+                                  double[] pos, double[] dir) {
+        RandomGenerator rng = ctx.random();
         for (int i = 0; i < 3; i++) pos[i] = center[i] + (rng.nextDouble() * 2 - 1) * half[i];
         if (surfaceOnly) {
             int face = rng.nextInt(6);
             int axis = face / 2;
             pos[axis] = center[axis] + (face % 2 == 0 ? -half[axis] : half[axis]);
         }
+        double[] out = {pos[0] - center[0], pos[1] - center[1], pos[2] - center[2]};
+        normalizeOrRandom(rng, out);
+        applyDirection(ctx, direction, dir, out);
     }
 
     private static void applyDirection(MolangContext ctx, Direction direction, double[] dir, double[] outwards) {

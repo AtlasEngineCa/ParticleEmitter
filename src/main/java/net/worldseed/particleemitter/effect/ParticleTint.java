@@ -3,6 +3,7 @@ package net.worldseed.particleemitter.effect;
 import net.worldseed.particleemitter.molang.MolangContext;
 import net.worldseed.particleemitter.molang.MolangExpression;
 
+import java.util.Arrays;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -34,8 +35,7 @@ public sealed interface ParticleTint {
         @Override
         public void evaluate(MolangContext ctx, double[] out) {
             if (stops.isEmpty()) {
-                out[0] = out[1] = out[2] = 1;
-                if (out.length >= 4) out[3] = 1;
+                Arrays.fill(out, 1);
                 return;
             }
             double t = interpolant.evaluate(ctx);
