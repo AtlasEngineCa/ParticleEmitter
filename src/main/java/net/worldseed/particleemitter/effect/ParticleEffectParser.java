@@ -533,7 +533,8 @@ final class ParticleEffectParser {
                 o.has("max_packets_per_tick") ? o.get("max_packets_per_tick").getAsInt() : d.maxPacketsPerTick(),
                 o.has("max_alive") ? o.get("max_alive").getAsInt() : d.maxAlive(),
                 o.has("view_distance") ? o.get("view_distance").getAsDouble() : d.viewDistance(),
-                o.has("alt_particle") ? o.get("alt_particle").getAsString() : null);
+                o.has("alt_particle") ? o.get("alt_particle").getAsString() : null,
+                o.has("max_error") ? o.get("max_error").getAsDouble() : d.maxError());
     }
 
     // ------------------------------------------------------------------ primitives

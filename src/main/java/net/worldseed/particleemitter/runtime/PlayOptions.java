@@ -33,6 +33,7 @@ public final class PlayOptions {
     int maxPacketsPerTick = -1;
     int maxParticles = -1;
     double viewDistance = -1;
+    double thinBeyond = Double.POSITIVE_INFINITY;
     int timeoutTicks = 20 * 60 * 5;
     boolean force = true;
 
@@ -63,6 +64,17 @@ public final class PlayOptions {
 
     public PlayOptions pitch(double degrees) {
         this.pitch = degrees;
+        return this;
+    }
+
+    /**
+     * Draws fewer TextDisplay particles when every viewer is further away than this: half of them at
+     * twice the distance, a third at three times, each larger so that together they cover as much.
+     * Every particle is an entity for the client to draw, so this helps where many effects are far off.
+     * Effects with particle events are left alone. Off by default.
+     */
+    public PlayOptions thinBeyond(double blocks) {
+        this.thinBeyond = Math.max(1, blocks);
         return this;
     }
 

@@ -48,6 +48,14 @@ tasks.register<JavaExec>("runDemo") {
     standardInput = System.`in`
 }
 
+// ./gradlew benchmark: packets, bytes and server time of a big battle, and how true the client's picture is.
+tasks.register<JavaExec>("benchmark") {
+    group = "verification"
+    description = "Measures the text display backend under load."
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("net.worldseed.particleemitter.ParticleBenchmark")
+}
+
 publishing {
     publications.create<MavenPublication>("maven") {
         groupId = "net.worldseed.particleemitter"

@@ -49,12 +49,17 @@ public sealed interface ParticleTint {
                 return;
             }
             double f = (t - lo.getKey()) / (hi.getKey() - lo.getKey());
-            int channels = Math.min(4, out.length);
-            double[] a = new double[channels], b = new double[channels];
-            lo.getValue().evaluate(ctx, a);
-            hi.getValue().evaluate(ctx, b);
-            for (int i = 0; i < channels; i++) out[i] = a[i] + (b[i] - a[i]) * f;
+            Solid a = lo.getValue(), b = hi.getValue();
+            out[0] = mix(a.r, b.r, f, ctx);
+            out[1] = mix(a.g, b.g, f, ctx);
+            out[2] = mix(a.b, b.b, f, ctx);
+            if (out.length >= 4) out[3] = mix(a.a, b.a, f, ctx);
         }
+    }
+
+    private static double mix(MolangExpression a, MolangExpression b, double f, MolangContext ctx) {
+        double from = clamp(a.evaluate(ctx));
+        return from + (clamp(b.evaluate(ctx)) - from) * f;
     }
 
     private static double clamp(double v) {

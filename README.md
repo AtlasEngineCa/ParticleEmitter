@@ -93,6 +93,26 @@ fx.setFontAtlas(ParticleFontAtlas.loadManifest(Path.of("build/particle_atlas.jso
 fx.play("spark", instance, center, PlayOptions.create().textDisplay());
 ```
 
+### What a particle costs
+
+A `text_display` particle is one entity, and a packet for each straight step its place or its look
+takes. The library simulates up to two seconds ahead and makes each step as long as it can while the
+client's picture stays within `max_error` blocks of the simulation (default 0.03, or a twentieth of
+the particle's size if that is more; up to four times `max_error` when the nearest viewer is far off).
+`segment_ticks` is the shortest step. `"max_error": 0` makes every step `segment_ticks` long.
+
+Steps also stay at `segment_ticks` where the future is not known: in effects with a
+`per_update_expression`, an expiration expression, timeline events, block expiration or a local-space
+position, and in those that read a `query.*` or an emitter variable while a particle is alive. Use
+particle variables, set at creation, where you can.
+
+- `ParticleFontAtlas.builder().centered(true)` places sprites exactly, so that a spinning one stays in
+  place. Without it they sit an eighth of their height too high at the default glyph height. The font
+  differs, so write the resource pack and the manifest again.
+- `PlayOptions.thinBeyond(blocks)` spawns fewer, larger particles when every viewer is further away.
+  It is decided when a particle spawns, so a viewer who then comes close sees the thinned effect.
+- `./gradlew benchmark` measures packets, server time and how true the client's picture is.
+
 ## What is supported
 
 - **Emitter**: every rate (`manual` through `EffectHandle.emit(count)`), lifetime and shape, local

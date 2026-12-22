@@ -249,7 +249,7 @@ class TextDisplayParticleTest {
 
         List<SendablePacket> join = new ArrayList<>();
         em.writeViewerJoinPackets(join);
-        assertEquals(9, join.size(), "3 spawns, 3 full metadata packets and 3 first moves for a late joiner");
+        assertEquals(6, join.size(), "a spawn and full metadata for each; nothing moves");
 
         List<SendablePacket> leave = new ArrayList<>();
         em.writeViewerLeavePackets(leave);
@@ -272,7 +272,7 @@ class TextDisplayParticleTest {
                 "minecraft:particle_lifetime_expression": {"max_lifetime": 1.0},
                 "minecraft:particle_appearance_billboard": {"size": [0.2, 0.2], "facing_camera_mode": "rotate_xyz"},
                 "minecraft:particle_appearance_tinting": {"color": [1, 1, 1, 1]}
-                """, "\"minestom\": {\"particle\": \"text_display\", \"segment_ticks\": 2}");
+                """, "\"minestom\": {\"particle\": \"text_display\", \"segment_ticks\": 2, \"max_error\": 0}");
         EmitterInstance em = new EmitterInstance(fx, Map.of(), 1, null, null, null, fx.render(), true, new SplittableRandom(3));
         em.setFrame(10, 64, 20, 0);
 

@@ -1,9 +1,10 @@
 package net.worldseed.particleemitter.runtime;
 
 import net.minestom.server.coordinate.Vec;
-import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.Metadata;
+import net.minestom.server.entity.MetadataDef;
 import net.minestom.server.network.packet.server.SendablePacket;
+import net.minestom.server.network.packet.server.play.EntityMetaDataPacket;
 import net.worldseed.particleemitter.effect.LocalSpace;
 import net.worldseed.particleemitter.effect.ParticleBillboard;
 import net.worldseed.particleemitter.effect.ParticleEffect;
@@ -15,9 +16,9 @@ import net.worldseed.particleemitter.render.ParticleFontAtlas;
 import net.worldseed.particleemitter.render.TextDisplayRenderer;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import static net.worldseed.particleemitter.molang.MolangVariables.PARTICLE_AGE;
 import static net.worldseed.particleemitter.runtime.EmitterInstance.DT;
@@ -43,6 +44,10 @@ final class ParticleDrawer {
     private long totalPackets;
 
     private final double[] tmpA = new double[3], tmpB = new double[3], rgba = new double[4];
+    final double[] tmp = new double[3];
+    private final DisplayPlanner planner;
+    /** Holds what never changes about the effect's TextDisplays. */
+    private final TextDisplayRenderer.ParticleVisual constant;
 
     ParticleDrawer(ParticleEffect effect, MolangContext ctx, EmitterFrame frame, ParticleSimulator simulator,
                    RenderSettings settings, @Nullable ParticleFontAtlas fontAtlas, double @Nullable [] colorOverride, boolean force) {
@@ -58,6 +63,9 @@ final class ParticleDrawer {
         this.sprite = fontAtlas == null ? null : fontAtlas.resolve(effect);
         this.colorOverride = effect.usesColorVariables() ? null : colorOverride;
         this.force = force;
+        this.planner = new DisplayPlanner(effect, ctx, frame, simulator, settings, this, sprite == null ? null : fontAtlas);
+        this.constant = new TextDisplayRenderer.ParticleVisual(0, 0, 0, 0, 0, 0, billboard.facingMode(), 0, 0, 0, 0, 1, 1, 1, 1,
+                fontAtlas, null, effect.lit(), settings.viewDistance());
     }
 
     /** {@code auto} becomes TextDisplay if the atlas has the effect's sprite, else trail. */
@@ -167,97 +175,124 @@ final class ParticleDrawer {
     }
 
     private void drawTextDisplay(SimParticle p, int remaining, List<SendablePacket> out) {
-        double[] pos = tmpA;
-        boolean spawning = p.displayId < 0;
+        boolean spawning = p.track == null;
         if (spawning) {
-            frame.toWorld(p, pos);
-            if (!finite(pos)) {
+            frame.toWorld(p, tmp);
+            if (!finite(tmp)) {
                 p.nextDraw = 1;
                 return;
             }
-            p.lastX = pos[0];
-            p.lastY = pos[1];
-            p.lastZ = pos[2];
+            p.track = new DisplayTrack(tmp[0], tmp[1], tmp[2]);
         }
-        // Aim at where the particle will be when the step ends, so the client's picture runs with
-        // the simulation instead of one step behind it.
-        boolean flipbook = billboard.uv() != null && billboard.uv().isFlipbook();
-        int step = flipbook || localSpace.position() ? 1 : stepTicks(remaining);
-        TextDisplayRenderer.ParticleVisual now = spawning ? visual(p) : null;
-        boolean expiredDuringStep = simulator.advance(p, p.age + step * DT);
-        frame.toWorld(p, p.lx, p.ly, p.lz, step, pos);
-        if (!finite(pos)) {
-            p.nextDraw = 1;
-            return;
+        DisplayTrack track = p.track;
+        int now = tick(p.age), life = now + remaining;
+        if (spawning) emit(out, TextDisplayRenderer.spawnPacket(track.id, track.uuid, track.x, track.y, track.z));
+        if (spawning || now >= track.plannedTo) {
+            planner.plan(p, now, remaining);
+            life = Math.min(life, tick(p.lifetime));
         }
-        double dx = pos[0] - p.lastX, dy = pos[1] - p.lastY, dz = pos[2] - p.lastZ;
-        boolean moved = dx * dx + dy * dy + dz * dz > 1e-8;
-        p.fromX = p.lastX;
-        p.fromY = p.lastY;
-        p.fromZ = p.lastZ;
-        if (moved) {
-            p.lastX = pos[0];
-            p.lastY = pos[1];
-            p.lastZ = pos[2];
+
+        DisplayTrack.Move move = null;
+        while (!track.moves.isEmpty() && track.moves.peek().start() <= now) move = track.moves.poll();
+        DisplayTrack.Look look = null;
+        Map<Integer, Metadata.Entry<?>> entries = null;
+        while (!track.looks.isEmpty() && track.looks.peek().start() <= now) {
+            look = track.looks.poll();
+            if (entries == null) entries = look.changes();
+            else entries.putAll(look.changes());
         }
+        // The time the next move will take can go with any metadata sent before it.
+        DisplayTrack.Move next = move != null ? move : track.moves.peek();
+        int moveTicks = next == null ? track.moveTicks : Math.max(1, next.end() - Math.max(now, next.start()));
+        if (move != null) track.begin(move, now);
+
         if (spawning) {
-            p.displayId = Entity.generateId();
-            p.displayUuid = UUID.randomUUID();
-            emit(out, TextDisplayRenderer.spawnPacket(p.displayId, p.displayUuid, p.fromX, p.fromY, p.fromZ));
-            p.appearance = TextDisplayRenderer.appearance(now);
-            emit(out, TextDisplayRenderer.fullMetaPacket(p.displayId, now, p.appearance, step));
+            track.moveTicks = moveTicks;
+            track.lookTicks = track.looks.isEmpty() ? 0 : track.looks.peek().ticks();
+            emit(out, TextDisplayRenderer.fullMetaPacket(track.id, constant, track.appearance, track.lookTicks, moveTicks));
         } else {
-            p.set(PARTICLE_AGE, p.age + step * DT);
-            Map<Integer, Metadata.Entry<?>> next = TextDisplayRenderer.appearance(visual(p));
-            p.set(PARTICLE_AGE, p.age);
-            SendablePacket update = TextDisplayRenderer.updatePacket(p.displayId, next, p.appearance, step, p.stepTicks);
-            if (update != null) emitUncounted(out, update);
-            p.appearance = next;
+            if (look != null) {
+                // The client restarts its interpolation each time it receives the delay.
+                entries.put(MetadataDef.Display.INTERPOLATION_DELAY.index(), Metadata.VarInt(0));
+                if (look.ticks() != track.lookTicks) {
+                    entries.put(MetadataDef.Display.TRANSFORMATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(look.ticks()));
+                }
+                track.appearance = look.appearance();
+                track.lookTicks = look.ticks();
+            }
+            if (moveTicks != track.moveTicks && (move != null || entries != null)) {
+                if (entries == null) entries = new HashMap<>();
+                entries.put(MetadataDef.Display.POSITION_ROTATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(moveTicks));
+                track.moveTicks = moveTicks;
+            }
+            if (entries != null) emitUncounted(out, new EntityMetaDataPacket(track.id, entries));
             packetsThisTick++; // a step is one unit of budget however many packets it takes
         }
-        if (moved) emitUncounted(out, TextDisplayRenderer.movePacket(p.displayId, p.lastX, p.lastY, p.lastZ));
-        p.stepAge = p.age;
-        p.stepTicks = step;
-        if (expiredDuringStep) p.lifetime = p.age + step * DT;
-        p.nextDraw = expiredDuringStep || step >= remaining ? NEVER : step;
+        if (move != null) emitUncounted(out, TextDisplayRenderer.movePacket(track.id, move.x(), move.y(), move.z()));
+        int due = track.next(life);
+        p.nextDraw = due == NEVER ? NEVER : Math.max(1, due - now);
+    }
+
+    private static int tick(double seconds) {
+        return (int) Math.ceil(seconds / DT - 1e-6);
     }
 
     /** What a viewer who arrives now needs to see a TextDisplay particle as the others do. */
     void writeJoin(SimParticle p, List<SendablePacket> out) {
-        p.set(PARTICLE_AGE, p.age);
-        // Where the step under way has got to, then the rest of it. Every viewer comes
+        // Where the move under way has got to, then the rest of it. Every viewer comes
         // through here on an effect's first tick, so this is also the normal spawn.
-        int left = Math.max(0, p.stepTicks - (int) Math.round((p.age - p.stepAge) / DT));
-        double done = p.stepTicks == 0 ? 1 : 1 - (double) left / p.stepTicks;
-        out.add(TextDisplayRenderer.spawnPacket(p.displayId, p.displayUuid,
-                p.fromX + (p.lastX - p.fromX) * done, p.fromY + (p.lastY - p.fromY) * done, p.fromZ + (p.lastZ - p.fromZ) * done));
+        DisplayTrack track = p.track;
+        DisplayTrack.Move move = track.move;
+        int left = Math.max(0, move.end() - tick(p.age));
+        double done = left == 0 ? 1 : 1 - (double) left / (move.end() - move.start());
+        out.add(TextDisplayRenderer.spawnPacket(track.id, track.uuid, track.fromX + (move.x() - track.fromX) * done,
+                track.fromY + (move.y() - track.fromY) * done, track.fromZ + (move.z() - track.fromZ) * done));
         // Exactly what the other viewers hold: later steps send only what changes from it.
-        out.add(TextDisplayRenderer.fullMetaPacket(p.displayId, visual(p), p.appearance, p.stepTicks));
-        if (left > 0) out.add(TextDisplayRenderer.movePacket(p.displayId, p.lastX, p.lastY, p.lastZ));
+        int moveTicks = left > 0 ? left : track.moveTicks;
+        out.add(TextDisplayRenderer.fullMetaPacket(track.id, constant, track.appearance, track.lookTicks, moveTicks));
+        if (left > 0) out.add(TextDisplayRenderer.movePacket(track.id, move.x(), move.y(), move.z()));
+        if (moveTicks != track.moveTicks) {
+            out.add(new EntityMetaDataPacket(track.id, Map.of(
+                    MetadataDef.Display.POSITION_ROTATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(track.moveTicks))));
+        }
     }
 
-    private TextDisplayRenderer.ParticleVisual visual(SimParticle p) {
-        colour();
-        double halfW = Math.max(0, billboard.sizeX().evaluate(ctx)) * frame.scale;
-        double halfH = Math.max(0, billboard.sizeY().evaluate(ctx)) * frame.scale;
-        double[] dir = direction(p);
-        double yaw = frame.yawOf(p);
-        EmitterFrame.rotate(dir, yaw);
+    void setViewerDistance(double blocks) {
+        planner.viewerDistance = blocks;
+    }
 
-        ParticleFontAtlas.Glyph glyph = null;
+    /** Works out how a TextDisplay particle looks at an age, which its scope and its motion must already be at. */
+    void look(SimParticle p, double age, DisplayPlanner.Look out) {
+        colour();
+        System.arraycopy(rgba, 0, out.rgba, 0, 4);
+        if (!Double.isFinite(out.rgba[3])) out.rgba[3] = 0;
+        out.halfWidth = Math.max(0, billboard.sizeX().evaluate(ctx)) * frame.scale * p.size;
+        out.halfHeight = Math.max(0, billboard.sizeY().evaluate(ctx)) * frame.scale * p.size;
+        out.spin = p.rot;
+        out.yaw = frame.yawOf(p);
+        if (billboard.facingMode().isDirectional()) {
+            direction(p, out.dir);
+            EmitterFrame.rotate(out.dir, out.yaw);
+            out.turn = TextDisplayRenderer.computeRotation(billboard.facingMode(), p.rot, out.dir[0], out.dir[1], out.dir[2], out.yaw);
+        }
         if (sprite != null) {
             var uv = billboard.uv();
-            glyph = sprite.frame(uv != null && uv.isFlipbook() ? uv.flipbook().frameIndex(ctx, p.age, p.lifetime) : 0);
+            out.glyph = sprite.frame(uv != null && uv.isFlipbook() ? uv.flipbook().frameIndex(ctx, age, p.lifetime) : 0);
         }
-        return new TextDisplayRenderer.ParticleVisual(0, 0, 0, halfW, halfH, p.rot,
-                billboard.facingMode(), dir[0], dir[1], dir[2], yaw,
-                rgba[0], rgba[1], rgba[2], rgba[3],
-                fontAtlas, glyph, effect.lit(), settings.viewDistance());
+    }
+
+    /** The metadata for a look, in another colour and with another flipbook frame. */
+    Map<Integer, Metadata.Entry<?>> appearance(DisplayPlanner.Look look, double[] rgba, ParticleFontAtlas.@Nullable Glyph glyph) {
+        return TextDisplayRenderer.appearance(new TextDisplayRenderer.ParticleVisual(0, 0, 0, look.halfWidth, look.halfHeight, look.spin,
+                billboard.facingMode(), look.dir[0], look.dir[1], look.dir[2], look.yaw, rgba[0], rgba[1], rgba[2], rgba[3],
+                fontAtlas, glyph, effect.lit(), settings.viewDistance()));
     }
 
     /** The local direction that the directional facing modes align to. */
-    private double[] direction(SimParticle p) {
-        double[] dir = {p.dirX, p.dirY, p.dirZ};
+    private void direction(SimParticle p, double[] dir) {
+        dir[0] = p.dirX;
+        dir[1] = p.dirY;
+        dir[2] = p.dirZ;
         var spec = billboard.direction();
         if (motion.parametricDirection() != null) {
             motion.parametricDirection().evaluate(ctx, dir);
@@ -271,7 +306,6 @@ final class ParticleDrawer {
                 dir[2] = p.vz / speed;
             }
         }
-        return dir;
     }
 
     /** Evaluates the active particle's colour into {@link #rgba}. */

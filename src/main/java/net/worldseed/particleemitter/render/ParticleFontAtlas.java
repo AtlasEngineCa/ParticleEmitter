@@ -65,14 +65,16 @@ public final class ParticleFontAtlas {
 
     private final Key fontKey;
     private final int glyphHeight;
+    private final boolean centered;
     private final Map<String, SpriteEntry> entries;
     private final Map<String, byte[]> spritePngs;
 
-    private ParticleFontAtlas(Key fontKey, int glyphHeight,
+    private ParticleFontAtlas(Key fontKey, int glyphHeight, boolean centered,
                               Map<String, SpriteEntry> entries,
                               Map<String, byte[]> spritePngs) {
         this.fontKey = fontKey;
         this.glyphHeight = glyphHeight;
+        this.centered = centered;
         this.entries = Collections.unmodifiableMap(new LinkedHashMap<>(entries));
         this.spritePngs = Collections.unmodifiableMap(new LinkedHashMap<>(spritePngs));
     }
@@ -87,6 +89,22 @@ public final class ParticleFontAtlas {
 
     public int glyphHeight() {
         return glyphHeight;
+    }
+
+    /**
+     * The middle of a glyph from the origin of its display, in font pixels. A line of text is nine
+     * pixels tall and stands on the origin, and its glyphs hang seven less their ascent below its top.
+     */
+    double centreX() {
+        return centered ? 0.5 : -0.5;
+    }
+
+    double centreY() {
+        return centered ? ascent() + 2 - glyphHeight / 2.0 : glyphHeight / 2.0;
+    }
+
+    private int ascent() {
+        return centered ? glyphHeight / 2 - 2 : Math.max(1, glyphHeight - 1);
     }
 
     public @Nullable SpriteEntry resolve(ParticleEffect effect) {
@@ -116,7 +134,7 @@ public final class ParticleFontAtlas {
         for (SpriteEntry entry : entries.values()) {
             for (Glyph g : entry.frames()) unique.putIfAbsent(g.codepoint(), g);
         }
-        int ascent = Math.max(1, glyphHeight - 1);
+        int ascent = ascent();
         for (Glyph g : unique.values()) {
             JsonObject p = new JsonObject();
             p.addProperty("type", "bitmap");
@@ -151,6 +169,7 @@ public final class ParticleFontAtlas {
         JsonObject root = new JsonObject();
         root.addProperty("font", fontKey.asString());
         root.addProperty("glyph_height", glyphHeight);
+        if (centered) root.addProperty("centered", true);
         JsonObject map = new JsonObject();
         for (SpriteEntry entry : entries.values()) {
             JsonArray frames = new JsonArray();
@@ -190,7 +209,8 @@ public final class ParticleFontAtlas {
                 entries.put(e.getKey(), new SpriteEntry(e.getKey(), frames));
             }
         }
-        return new ParticleFontAtlas(fontKey, height, entries, Map.of());
+        boolean centered = root.has("centered") && root.get("centered").getAsBoolean();
+        return new ParticleFontAtlas(fontKey, height, centered, entries, Map.of());
     }
 
     public static ParticleFontAtlas loadManifest(Path file) throws IOException {
@@ -207,6 +227,7 @@ public final class ParticleFontAtlas {
         private String namespace = "worldseed";
         private String fontName = "particles";
         private int glyphHeight = DEFAULT_GLYPH_HEIGHT;
+        private boolean centered;
         private int nextCodepoint = PUA_START;
         private final Map<String, SpriteEntry> entries = new LinkedHashMap<>();
         private final Map<String, Glyph> dedup = new LinkedHashMap<>();
@@ -225,6 +246,16 @@ public final class ParticleFontAtlas {
         public Builder glyphHeight(int height) {
             if (height < 1) throw new IllegalArgumentException("glyphHeight must be >= 1");
             this.glyphHeight = height;
+            return this;
+        }
+
+        /**
+         * Draws glyphs around the point they turn about instead of above it. A spinning sprite then stays
+         * exactly in place and needs far fewer updates. The font differs, so the resource pack has to be
+         * written again and sent to players along with this.
+         */
+        public Builder centered(boolean centered) {
+            this.centered = centered;
             return this;
         }
 
@@ -326,7 +357,7 @@ public final class ParticleFontAtlas {
         }
 
         public ParticleFontAtlas build() {
-            return new ParticleFontAtlas(Key.key(namespace, fontName), glyphHeight, entries, spritePngs);
+            return new ParticleFontAtlas(Key.key(namespace, fontName), glyphHeight, centered, entries, spritePngs);
         }
 
         private static BufferedImage decodePng(byte[] bytes, String label) throws IOException {

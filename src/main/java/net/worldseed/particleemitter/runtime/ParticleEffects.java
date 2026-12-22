@@ -212,7 +212,7 @@ public final class ParticleEffects implements AutoCloseable {
         RenderSettings settings = new RenderSettings(base.particle(), base.segmentTicks(), base.refreshTicks(),
                 options.maxPacketsPerTick > 0 ? options.maxPacketsPerTick : base.maxPacketsPerTick(),
                 options.maxParticles > 0 ? options.maxParticles : base.maxAlive(),
-                options.viewDistance > 0 ? options.viewDistance : base.viewDistance(), base.altParticle());
+                options.viewDistance > 0 ? options.viewDistance : base.viewDistance(), base.altParticle(), base.maxError());
         Map<String, Double> vars = new HashMap<>(options.variables);
         double yaw = !Double.isNaN(options.yaw) ? options.yaw
                 : vars.containsKey("yaw") ? vars.get("yaw") : vars.getOrDefault("variable.yaw", 0.0);
@@ -224,6 +224,7 @@ public final class ParticleEffects implements AutoCloseable {
         EmitterInstance emitter = new EmitterInstance(effect, vars, options.scale,
                 options.color == null ? null : options.color.clone(),
                 backend, atlas, settings, options.force, new SplittableRandom());
+        emitter.setThinBeyond(options.thinBeyond);
         if (options.queryResolver != null) emitter.setQueryResolver(options.queryResolver);
 
         Running running = new Running(this, emitter, anchor, yaw, pitch, options.timeoutTicks,
@@ -383,29 +384,33 @@ public final class ParticleEffects implements AutoCloseable {
             emitter.setFrame(pos.x(), pos.y(), pos.z(),
                     Double.isNaN(anchorYaw) ? yaw : anchorYaw,
                     Double.isNaN(anchorPitch) ? pitch : anchorPitch);
+            double range = emitter.settings().viewDistance(), nearest = range * range;
+            List<Player> inRange = new ArrayList<>();
+            for (Player player : instance.getPlayers()) {
+                double distance = player.getPosition().distanceSquared(pos);
+                if (distance <= range * range && (viewerFilter == null || viewerFilter.test(player))) {
+                    inRange.add(player);
+                    nearest = Math.min(nearest, distance);
+                }
+            }
+            emitter.setViewerDistance(Math.sqrt(nearest));
             emitter.tickPackets(packets);
             age++;
-            sendToViewers(instance, pos, packets, syncBuffer);
+            sendToViewers(inRange, packets, syncBuffer);
             return true;
         }
 
-        private void sendToViewers(Instance instance, Point pos, List<SendablePacket> packets, List<SendablePacket> syncBuffer) {
-            double range = emitter.settings().viewDistance();
-            Set<Player> inRange = new HashSet<>();
-            for (Player player : instance.getPlayers()) {
-                if (player.getPosition().distanceSquared(pos) <= range * range
-                        && (viewerFilter == null || viewerFilter.test(player))) {
-                    inRange.add(player);
-                }
+        private void sendToViewers(List<Player> inRange, List<SendablePacket> packets, List<SendablePacket> syncBuffer) {
+            if (syncedViewers.size() != inRange.size() || !syncedViewers.containsAll(inRange)) {
+                Set<Player> staying = new HashSet<>(inRange);
+                List<Player> departed = syncedViewers.stream().filter(p -> !staying.contains(p)).toList();
+                detachViewers(departed, syncBuffer);
+                departed.forEach(syncedViewers::remove);
             }
-
-            List<Player> departed = syncedViewers.stream().filter(p -> !inRange.contains(p)).toList();
-            detachViewers(departed, syncBuffer);
-            departed.forEach(syncedViewers::remove);
             send(syncedViewers, packets);
 
+            if (syncedViewers.size() == inRange.size()) return;
             List<Player> joined = inRange.stream().filter(p -> !syncedViewers.contains(p)).toList();
-            if (joined.isEmpty()) return;
             // Live TextDisplay particles come as they are now, which includes what this tick did to them.
             syncBuffer.clear();
             emitter.writeViewerJoinPackets(syncBuffer);

@@ -30,6 +30,7 @@ public final class MolangContext {
     private RandomGenerator random;
     private @Nullable QueryResolver queryResolver;
     private int curveDepth;
+    private boolean emitterRead;
 
     // control-flow flags for multi-statement programs and loop()
     boolean returning;
@@ -88,6 +89,7 @@ public final class MolangContext {
 
     /** Evaluates a {@code query.*} / {@code q.*} name; returns {@code Double.NaN} if not resolved. */
     public double resolveQuery(String name, double[] args) {
+        emitterRead = true;
         if (queryResolver != null) {
             double v = queryResolver.resolve(name, args);
             if (!Double.isNaN(v)) return v;
@@ -111,6 +113,16 @@ public final class MolangContext {
                  "is_in_water", "is_on_ground" -> true;
             default -> false;
         };
+    }
+
+    /** Starts noting whether what is evaluated from here on depends on anything but the particle: see {@link #emitterRead}. */
+    public void watchEmitter() {
+        emitterRead = false;
+    }
+
+    /** True if an expression has read an emitter variable, an unset one or a query since {@link #watchEmitter}. */
+    public boolean emitterRead() {
+        return emitterRead;
     }
 
     void resetFlow() {
@@ -149,8 +161,12 @@ public final class MolangContext {
 
     public double get(int slot) {
         if (particleSet != null && slot < particleSet.length && particleSet[slot]) return particleValues[slot];
-        if (slot < emitterSet.length && emitterSet[slot]) return emitterValues[slot];
         MolangCurve curve = variables.curve(slot);
+        if (slot < emitterSet.length && emitterSet[slot]) {
+            emitterRead = true;
+            return emitterValues[slot];
+        }
+        emitterRead |= curve == null;
         if (curve != null && curveDepth < 8) {
             curveDepth++;
             try {
@@ -164,6 +180,7 @@ public final class MolangContext {
 
     public boolean isSet(int slot) {
         if (particleSet != null && slot < particleSet.length && particleSet[slot]) return true;
+        emitterRead = true;
         if (slot < emitterSet.length && emitterSet[slot]) return true;
         return variables.curve(slot) != null;
     }

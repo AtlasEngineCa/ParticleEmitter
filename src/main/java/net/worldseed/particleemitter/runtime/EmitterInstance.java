@@ -83,6 +83,9 @@ public final class EmitterInstance {
     private boolean started, active, emittingDone, sleeping, finished, expirationFired;
     private double steadyAccumulator;
     private int manualQueued;
+    private double viewerDistance, thinBeyond = Double.POSITIVE_INFINITY;
+    /** Reaches 1 for each particle that is drawn; the first always is. */
+    private double thinning = 1;
 
     // stats
     private long droppedSpawns;
@@ -177,6 +180,17 @@ public final class EmitterInstance {
         entityHalf[2] = depth / 2;
     }
 
+    /** Distance to the nearest viewer, in blocks. Far away, TextDisplay particles are drawn in fewer steps. */
+    public void setViewerDistance(double blocks) {
+        viewerDistance = blocks;
+        drawer.setViewerDistance(blocks);
+    }
+
+    /** See {@link PlayOptions#thinBeyond}. */
+    public void setThinBeyond(double blocks) {
+        thinBeyond = blocks;
+    }
+
     public void setVariable(String name, double value) {
         ctx.setVariable(name, value);
     }
@@ -203,7 +217,7 @@ public final class EmitterInstance {
         }
         finished = true;
         for (SimParticle p : particles) {
-            if (p.displayId >= 0) pendingDestroyIds.add(p.displayId);
+            if (p.track != null) pendingDestroyIds.add(p.track.id);
         }
         particles.clear();
     }
@@ -218,7 +232,7 @@ public final class EmitterInstance {
 
     public boolean hasTextDisplayParticles() {
         for (SimParticle p : particles) {
-            if (p.displayId >= 0) return true;
+            if (p.track != null) return true;
         }
         return false;
     }
@@ -268,13 +282,8 @@ public final class EmitterInstance {
     /** Appends spawn + full metadata packets for every currently alive TextDisplay particle (for a joining viewer). */
     public void writeViewerJoinPackets(List<SendablePacket> out) {
         for (SimParticle p : particles) {
-            if (p.displayId < 0) continue;
-            ctx.enterParticle(p.vars, p.set);
-            try {
-                drawer.writeJoin(p, out);
-            } finally {
-                ctx.exitParticle();
-            }
+            if (p.track == null) continue;
+            drawer.writeJoin(p, out);
         }
     }
 
@@ -282,7 +291,7 @@ public final class EmitterInstance {
     public void writeViewerLeavePackets(List<SendablePacket> out) {
         List<Integer> ids = new ArrayList<>();
         for (SimParticle p : particles) {
-            if (p.displayId >= 0) ids.add(p.displayId);
+            if (p.track != null) ids.add(p.track.id);
         }
         if (!ids.isEmpty()) out.add(TextDisplayRenderer.destroyPacket(ids));
     }
@@ -444,17 +453,24 @@ public final class EmitterInstance {
             manualQueued = 0;
         }
         want = Math.min(want, settings.maxAlive() - particles.size());
+        double share = effect.particleEvents().isEmpty() && viewerDistance > thinBeyond ? thinBeyond / viewerDistance : 1;
         for (int i = 0; i < want; i++) {
+            if (backend instanceof ParticleBackend.TextDisplay && share < 1) {
+                boolean drawn = thinning >= 1;
+                thinning += share - (drawn ? 1 : 0);
+                if (!drawn) continue;
+            }
             if (drawer.overBudget()) {
                 droppedSpawns += want - i;
                 return;
             }
-            spawnOne(out);
+            spawnOne(share, out);
         }
     }
 
-    private void spawnOne(List<SendablePacket> out) {
+    private void spawnOne(double share, List<SendablePacket> out) {
         SimParticle p = new SimParticle(ctx.scopeSize());
+        p.size = Math.sqrt(1 / share);
         for (int slot = PARTICLE_RANDOM_1; slot <= PARTICLE_RANDOM_4; slot++) p.set(slot, ctx.random().nextDouble());
         p.set(PARTICLE_AGE, 0);
         p.set(PARTICLE_BOUNCES, 0);
@@ -534,7 +550,7 @@ public final class EmitterInstance {
                     continue;
                 }
                 events.fire(effect.particleEvents().expirationEvents(), p);
-                if (p.displayId >= 0) pendingDestroyIds.add(p.displayId);
+                if (p.track != null) pendingDestroyIds.add(p.track.id);
                 SimParticle last = particles.removeLast();
                 if (last != p) particles.set(i, last);
                 i--;

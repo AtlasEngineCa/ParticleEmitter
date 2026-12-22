@@ -99,7 +99,7 @@ class ParticleEffectsTest {
                 "minecraft:emitter_lifetime_once": {"active_time": 0},
                 "minecraft:particle_initial_speed": 2,
                 "minecraft:particle_lifetime_expression": {"max_lifetime": 5}
-                """, "\"minestom\": {\"particle\": \"text_display\", \"segment_ticks\": 1}");
+                """, "\"minestom\": {\"particle\": \"text_display\", \"segment_ticks\": 1, \"max_error\": 0}");
         List<SendablePacket> a = new ArrayList<>(), b = new ArrayList<>(), late = new ArrayList<>();
         List<Player> players = new ArrayList<>(List.of(viewer(a), viewer(b)));
         fx.play(moving, instance, new Pos(0, 64, 0), PlayOptions.create());

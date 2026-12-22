@@ -18,7 +18,7 @@ import net.worldseed.particleemitter.effect.ParticleBillboard;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -81,30 +81,33 @@ public final class TextDisplayRenderer {
     /** The same, with an {@link #appearance} already worked out. */
     public static EntityMetaDataPacket fullMetaPacket(int entityId, ParticleVisual v, Map<Integer, Metadata.Entry<?>> appearance,
                                                       int interpolationTicks) {
-        Map<Integer, Metadata.Entry<?>> entries = new LinkedHashMap<>();
-        entries.put(MetadataDef.Display.INTERPOLATION_DELAY.index(), Metadata.VarInt(0));
-        entries.put(MetadataDef.Display.TRANSFORMATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(Math.max(0, interpolationTicks)));
-        entries.put(MetadataDef.Display.POSITION_ROTATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(Math.max(0, interpolationTicks)));
+        return fullMetaPacket(entityId, v, appearance, interpolationTicks, interpolationTicks);
+    }
+
+    /**
+     * The same, with separate interpolation times for the look and for the move that follows. Leaves out
+     * what a new TextDisplay has anyway: no shadow, centred text, no delay.
+     */
+    public static EntityMetaDataPacket fullMetaPacket(int entityId, ParticleVisual v, Map<Integer, Metadata.Entry<?>> appearance,
+                                                      int lookTicks, int moveTicks) {
+        Map<Integer, Metadata.Entry<?>> entries = new HashMap<>();
+        entries.put(MetadataDef.Display.TRANSFORMATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(Math.max(0, lookTicks)));
+        entries.put(MetadataDef.Display.POSITION_ROTATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(Math.max(0, moveTicks)));
         entries.put(MetadataDef.Display.BILLBOARD_CONSTRAINTS.index(), Metadata.Byte((byte) billboardConstraint(v.facingMode()).ordinal()));
         entries.put(MetadataDef.Display.BRIGHTNESS_OVERRIDE.index(), Metadata.VarInt(v.lit() ? -1 : FULL_BRIGHT));
         entries.put(MetadataDef.Display.VIEW_RANGE.index(), Metadata.Float((float) Math.max(0.5, v.viewDistance() / 64.0)));
-        entries.put(MetadataDef.Display.SHADOW_RADIUS.index(), Metadata.Float(0f));
-        entries.put(MetadataDef.Display.SHADOW_STRENGTH.index(), Metadata.Float(0f));
-        entries.put(MetadataDef.TextDisplay.LINE_WIDTH.index(), Metadata.VarInt(1024));
-        entries.put(MetadataDef.TextDisplay.TEXT_DISPLAY_FLAGS.index(), Metadata.Byte((byte) 0)); // no shadow, not see-through, no default bg, centered
-
         entries.putAll(appearance);
         return new EntityMetaDataPacket(entityId, entries);
     }
 
     /** What a particle looks like, as metadata: the entries that can change from one step to the next. */
     public static Map<Integer, Metadata.Entry<?>> appearance(ParticleVisual v) {
-        Map<Integer, Metadata.Entry<?>> entries = new LinkedHashMap<>();
+        Map<Integer, Metadata.Entry<?>> entries = new HashMap<>();
         boolean customGlyph = v.atlas() != null && v.glyph() != null;
         double fullW = Math.max(0.0, v.halfWidth() * 2.0);
         double fullH = Math.max(0.0, v.halfHeight() * 2.0);
 
-        // Size and centre of the unscaled glyph; the text is drawn half a pixel left of its origin.
+        // Size and centre of the unscaled glyph.
         double width = SPACE_WIDTH_BLOCKS, height = SPACE_HEIGHT_BLOCKS;
         if (customGlyph) {
             height = v.atlas().glyphHeight() * BLOCKS_PER_FONT_PX;
@@ -113,6 +116,10 @@ public final class TextDisplayRenderer {
         double sx = width > 0 ? fullW / width : 0;
         double sy = height > 0 ? fullH / height : 0;
         double cx = -0.5 * BLOCKS_PER_FONT_PX, cy = 0.5 * height;
+        if (customGlyph) {
+            cx = v.atlas().centreX() * BLOCKS_PER_FONT_PX;
+            cy = v.atlas().centreY() * BLOCKS_PER_FONT_PX;
+        }
 
         float[] quat = computeRotation(v.facingMode(), v.spinDegrees(), v.dirX(), v.dirY(), v.dirZ(), v.emitterYawDegrees());
 
@@ -151,6 +158,15 @@ public final class TextDisplayRenderer {
         return entries;
     }
 
+    /** The entries of {@code appearance} that differ from the last one sent. */
+    public static Map<Integer, Metadata.Entry<?>> changes(Map<Integer, Metadata.Entry<?>> appearance, Map<Integer, Metadata.Entry<?>> last) {
+        Map<Integer, Metadata.Entry<?>> entries = new HashMap<>();
+        for (var entry : appearance.entrySet()) {
+            if (!same(entry.getValue(), last.get(entry.getKey()))) entries.put(entry.getKey(), entry.getValue());
+        }
+        return entries;
+    }
+
     /**
      * The metadata for one interpolated step, holding only what differs from the last step sent.
      *
@@ -158,10 +174,7 @@ public final class TextDisplayRenderer {
      */
     public static @Nullable EntityMetaDataPacket updatePacket(int entityId, Map<Integer, Metadata.Entry<?>> appearance,
                                                              Map<Integer, Metadata.Entry<?>> last, int ticks, int lastTicks) {
-        Map<Integer, Metadata.Entry<?>> entries = new LinkedHashMap<>();
-        for (var entry : appearance.entrySet()) {
-            if (!same(entry.getValue(), last.get(entry.getKey()))) entries.put(entry.getKey(), entry.getValue());
-        }
+        Map<Integer, Metadata.Entry<?>> entries = changes(appearance, last);
         // The client restarts its interpolation each time it receives the delay.
         if (!entries.isEmpty()) entries.put(MetadataDef.Display.INTERPOLATION_DELAY.index(), Metadata.VarInt(0));
         if (ticks != lastTicks) {
@@ -210,6 +223,22 @@ public final class TextDisplayRenderer {
             case DIRECTION_X -> mulQuat(alignAxis(1, 0, 0, dx, dy, dz), spin);
             case DIRECTION_Y -> mulQuat(alignAxis(0, 1, 0, dx, dy, dz), spin);
         };
+    }
+
+    /** How far the middle of a sprite is from the point it turns about, as a share of its height. */
+    public static double pivotOffset(@Nullable ParticleFontAtlas atlas) {
+        return atlas == null ? 0.5 : Math.hypot(atlas.centreX(), atlas.centreY()) / atlas.glyphHeight();
+    }
+
+    /** The angle in radians between {@code turn} and where a client is a fraction {@code f} of the way from {@code a} to {@code b}. */
+    public static double angleFromStep(float[] a, float[] b, double f, float[] turn) {
+        double cos = dot(a, b), sign = cos < 0 ? -1 : 1, angle = Math.acos(Math.min(1, Math.abs(cos))), sin = Math.sin(angle);
+        double p = sin < 1e-6 ? 1 - f : Math.sin((1 - f) * angle) / sin, q = sign * (sin < 1e-6 ? f : Math.sin(f * angle) / sin);
+        return 2 * Math.acos(Math.min(1, Math.abs(p * dot(a, turn) + q * dot(b, turn))));
+    }
+
+    private static double dot(float[] a, float[] b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
     }
 
     private static float[] alignAxis(double fx, double fy, double fz, double tx, double ty, double tz) {

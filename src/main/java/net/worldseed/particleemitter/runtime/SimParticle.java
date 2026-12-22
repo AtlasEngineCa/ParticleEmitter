@@ -1,10 +1,6 @@
 package net.worldseed.particleemitter.runtime;
 
-import net.minestom.server.entity.Metadata;
 import net.worldseed.particleemitter.render.ParticleBackend;
-
-import java.util.Map;
-import java.util.UUID;
 
 import static net.worldseed.particleemitter.molang.MolangVariables.PARTICLE_SPEED;
 
@@ -25,22 +21,18 @@ final class SimParticle {
     /** The emitter's origin and yaw when the particle was created. */
     double fx, fy, fz, fyaw;
 
+    /** TextDisplay only: how much larger it is drawn, to stand in for others that are not. */
+    double size = 1;
+
     ParticleBackend backend;
     /** Ticks until the next draw, or {@link #NEVER}. */
     int nextDraw;
-    /** Where the last step drawn ends, in the world. */
+    /** Trail only: where the last segment drawn ends, in the world, if {@code hasLast}. */
     double lastX, lastY, lastZ;
-    /** Trail only: {@code last} is set. */
     boolean hasLast;
 
-    /** TextDisplay only, as is everything below: the entity's id, or -1 before it is spawned. */
-    int displayId = -1;
-    UUID displayUuid;
-    /** The step under way: from here to last, starting at stepAge and taking stepTicks. */
-    double fromX, fromY, fromZ, stepAge;
-    int stepTicks;
-    /** The appearance the clients hold, so a step sends only what changed. */
-    Map<Integer, Metadata.Entry<?>> appearance;
+    /** TextDisplay only: null before it is spawned. */
+    DisplayTrack track;
 
     SimParticle(int scope) {
         vars = new double[scope];
