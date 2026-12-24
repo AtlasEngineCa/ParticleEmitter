@@ -53,17 +53,20 @@ final class GpuPlayback implements EffectHandle {
         final boolean follows;
         final int ticks;
         final long born;
+        /** How much lower the display is than what it shows. */
+        final double drop;
         Point last;
         /** When the display had certainly been sent, then 0 once its clock runs. */
         long sent = -1;
 
-        Burst(int id, long born, int ticks, List<Player> viewers, boolean follows, Point last) {
+        Burst(int id, long born, int ticks, List<Player> viewers, boolean follows, double drop, Point last) {
             this.id = id;
             this.born = born;
             this.ticks = ticks;
             this.end = born + ticks + 1;
             this.viewers = viewers;
             this.follows = follows;
+            this.drop = drop;
             this.last = last;
         }
 
@@ -142,7 +145,7 @@ final class GpuPlayback implements EffectHandle {
                 send(burst.viewers, List.of(new DestroyEntitiesPacket(burst.id)));
             } else if (burst.follows && at != null && at.distanceSquared(burst.last) > 1e-4) {
                 burst.last = at;
-                send(burst.viewers, List.of(new EntityTeleportPacket(burst.id, new Pos(at.x(), at.y(), at.z()), Vec.ZERO, 0, false)));
+                send(burst.viewers, List.of(new EntityTeleportPacket(burst.id, new Pos(at.x(), at.y() - burst.drop, at.z()), Vec.ZERO, 0, false)));
             }
         }
         for (int i = 0; i < due.size(); i++) {
@@ -166,11 +169,12 @@ final class GpuPlayback implements EffectHandle {
         if (length != scale) offset = offset.withZ(offset.z() * length / scale);
         Point from = at.add(turn(offset, turned).mul(unit));
         var random = ThreadLocalRandom.current();
-        int bits = 0, extra;
+        int bits = 0, extra, above = 0;
         if (layer.type() == Type.PARTICLES) {
             Point floor = anchor.floor();
             int high = (int) Math.clamp(Math.round((from.y() - (floor == null ? at : floor).y()) / unit), 0, 127);
             extra = (int) Math.clamp(Math.round(size * 31), 0, 31);
+            above = high;
             if (layer.stretch()) high = longer(extra / 31.0);
             extra |= high >> 4 << 5;
             bits = (high & 15) << 20 | (layer.scattered() ? random.nextInt(1 << 14) : heading(layer, from, floor, turned, unit, random));
@@ -190,9 +194,21 @@ final class GpuPlayback implements EffectHandle {
         int id = Entity.generateId();
         // Just off the ground, so that a flat one does not flicker against it.
         double lift = layer.type() == Type.RING || layer.type() == Type.PIT ? 0.03 : 0;
+        // The box starts at the display and goes up, so the display goes down to the lowest particle. It stays in its chunk
+        // section: whether that is in sight decides about the display too. What gets lower than that has no box.
+        var box = BurstBox.of(layer, 0.25 * Math.pow(2, layer.type() == Type.PARTICLES ? (extra & 31) * 4 / 31.0 : extra * 4 / 255.0) * PIXEL,
+                above, length == scale ? 1 : 1.1 * length / scale);
+        double y = from.y() + lift;
+        boolean boxed = y - box.down() >= Math.floor(y / 16) * 16;
+        double drop = boxed ? box.down() : 0;
         var look = new HashMap<Integer, Metadata.Entry<?>>();
         // Nothing of the text itself shows: the shader opens each character out from this one point.
         look.put(MetadataDef.Display.SCALE.index(), Metadata.Vector3(new Vec(1e-5, 1e-5, 1e-5)));
+        if (boxed) {
+            look.put(MetadataDef.Display.TRANSLATION.index(), Metadata.Vector3(new Vec(0, drop, 0)));
+            look.put(MetadataDef.Display.WIDTH.index(), Metadata.Float((float) (2 * box.side())));
+            look.put(MetadataDef.Display.HEIGHT.index(), Metadata.Float((float) (box.up() + drop)));
+        }
         look.put(MetadataDef.Display.BRIGHTNESS_OVERRIDE.index(), Metadata.VarInt((extra & 15) << 4 | (extra >> 4) << 20));
         look.put(MetadataDef.Display.VIEW_RANGE.index(), Metadata.Float((float) Math.max(1, viewDistance / 64)));
         look.put(MetadataDef.TextDisplay.TEXT.index(), Metadata.Component(Component.empty().font(font).append(letters)));
@@ -201,9 +217,9 @@ final class GpuPlayback implements EffectHandle {
         look.put(MetadataDef.TextDisplay.TEXT_OPACITY.index(), Metadata.Byte((byte) -128));
         boolean follows = layer.type() == Type.RIBBON;
         if (follows) look.put(MetadataDef.Display.POSITION_ROTATION_INTERPOLATION_DURATION.index(), Metadata.VarInt(1));
-        send(viewers, List.of(new SpawnEntityPacket(id, UUID.randomUUID(), EntityType.TEXT_DISPLAY, new Pos(from.x(), from.y() + lift, from.z()), 0f, 0, Vec.ZERO),
+        send(viewers, List.of(new SpawnEntityPacket(id, UUID.randomUUID(), EntityType.TEXT_DISPLAY, new Pos(from.x(), y - drop, from.z()), 0f, 0, Vec.ZERO),
                 new EntityMetaDataPacket(id, look)));
-        bursts.add(new Burst(id, age, layer.ticks(), List.copyOf(viewers), follows, from));
+        bursts.add(new Burst(id, age, layer.ticks(), List.copyOf(viewers), follows, drop, from));
     }
 
     /**

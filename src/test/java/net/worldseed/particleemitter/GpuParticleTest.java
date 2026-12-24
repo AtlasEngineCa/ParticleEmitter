@@ -135,6 +135,32 @@ class GpuParticleTest {
     }
 
     /** A client that gets display and clock within one of its ticks jumps to the end and shows nothing. */
+    /** Without a box the client draws a display even behind the camera. */
+    @Test
+    void aBurstHasABoxInItsOwnChunkSection() {
+        List<ServerPacket> received = new ArrayList<>();
+        Player player = viewer(received);
+        fx.setGpuAtlas(atlas(SOULS));
+        for (double y : new double[]{72, 64}) {
+            received.clear();
+            fx.play(SOULS, instance, new Pos(0, y, 0), PlayOptions.create());
+            fx.tick();
+            var spawn = received.stream().filter(SpawnEntityPacket.class::isInstance).map(SpawnEntityPacket.class::cast).findFirst().orElseThrow();
+            var look = received.stream().filter(EntityMetaDataPacket.class::isInstance).map(EntityMetaDataPacket.class::cast)
+                    .filter(m -> m.entityId() == spawn.entityId()).findFirst().orElseThrow().entries();
+            if (y == 72) {
+                Point up = (Point) look.get(MetadataDef.Display.TRANSLATION.index()).value();
+                assertTrue(up.y() > 0 && spawn.position().y() >= 64);
+                assertEquals(72, spawn.position().y() + up.y(), 1e-6, "seen where it was");
+                assertTrue((float) look.get(MetadataDef.Display.WIDTH.index()).value() > 0 && (float) look.get(MetadataDef.Display.HEIGHT.index()).value() > up.y());
+            } else {
+                assertEquals(64, spawn.position().y());
+                assertNull(look.get(MetadataDef.Display.WIDTH.index()), "its box would begin in the section below");
+            }
+        }
+        player.remove();
+    }
+
     @Test
     void theClockWaitsWhileTheServerCatchesUp() {
         ParticleEffect pit = gpu("[{\"type\": \"pit\", \"duration\": 4}]");

@@ -60,7 +60,7 @@ publishing {
     publications.create<MavenPublication>("maven") {
         groupId = "net.worldseed.particleemitter"
         artifactId = "ParticleEmitter"
-        version = "2.1.0"
+        version = "2.1.1"
 
         from(components["java"])
     }

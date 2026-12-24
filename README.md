@@ -42,7 +42,7 @@ repositories {
 
 dependencies {
     implementation("net.minestom:minestom:2026.12.17a-26.4.1")
-    implementation("net.worldseed.particleemitter:ParticleEmitter:2.1.0")
+    implementation("net.worldseed.particleemitter:ParticleEmitter:2.1.1")
 }
 ```
 
