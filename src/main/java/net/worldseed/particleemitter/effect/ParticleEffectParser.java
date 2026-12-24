@@ -98,12 +98,19 @@ final class ParticleEffectParser {
             RenderSettings render = readRender(minestom);
             MolangExpression altWhen = minestom != null && minestom.has("alt_when") ? expr(minestom.get("alt_when"), 0) : null;
             if (render.altParticle() != null) ParticleBackend.of(render.altParticle()); // fail here if it does not exist
+            GpuEffect gpu = minestom != null && minestom.has("gpu") ? GpuEffect.parse(minestom.get("gpu"), description) : null;
+            if (gpu != null && !components.isEmpty() && GpuEffect.simulated(minestom.get("gpu")))
+                throw new IllegalArgumentException("gpu has simulate, so the effect cannot have components as well");
+            if (gpu != null && components.isEmpty()) { // only for the graphics card: nothing to simulate for anyone else
+                rate = new EmitterRate.Instant(MolangExpression.ZERO);
+                lifetime = new EmitterLifetime.Once(MolangExpression.ZERO);
+            }
 
             return new ParticleEffect(identifier, formatVersion, renderParameters, variables, warnings,
                     localSpace, creation, update, rate, lifetime, shape, emitterEvents,
                     pCreate, pUpdate, pRender, maxLifetime, expiration, particleEvents,
                     expireInBlocks, expireNotInBlocks, killPlane, motion, collision,
-                    billboard, tint, lit, events, render, altWhen);
+                    billboard, tint, lit, events, render, altWhen, gpu);
         } catch (MolangException e) {
             throw new MolangException("Failed to parse " + component + " of " + identifier + ": " + e.getMessage(), e);
         } catch (RuntimeException e) {

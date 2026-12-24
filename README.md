@@ -7,7 +7,7 @@
 Plays [Snowstorm](https://snowstorm.app/) (Bedrock) particle effects on a
 [Minestom](https://github.com/Minestom/Minestom) server, for unmodified clients.
 
-Requires Java 25 and Minestom `2026.12.08a-26.4` (Minecraft 26.4).
+Requires Java 25 and Minestom `2026.12.17a-26.4.1` (Minecraft 26.4.1).
 
 ```kotlin
 repositories {
@@ -112,6 +112,142 @@ particle variables, set at creation, where you can.
 - `PlayOptions.thinBeyond(blocks)` spawns fewer, larger particles when every viewer is further away.
   It is decided when a particle spawns, so a viewer who then comes close sees the thinned effect.
 - `./gradlew benchmark` measures packets, server time and how true the client's picture is.
+
+## Particles on the graphics card
+
+An effect can have a `gpu` section. The player's graphics card then moves and draws every particle, and a whole
+burst is one text entity. 40 flames cost 4 packets for each player. The server simulates nothing, as long as
+everyone near has the resource pack.
+
+```json
+"description": {
+  "identifier": "mygame:soul_burst",
+  "minestom": {"gpu": {
+    "palettes": {"fire": ["#fffbe0", "#ffc93c", "#f26a12", "#5a1c10"]},
+    "layers": [
+      {"preset": "soul", "count": 40, "size": 3, "spread": 0.8},
+      {"preset": "gloom", "duration": 1.5, "rate": 12, "radius": 10},
+      {"type": "ring", "radius": 24}
+    ]
+  }}
+}
+```
+
+```java
+fx.play("soul_burst", instance, center, PlayOptions.create().palette("fire"));   // the same effect in other colours
+```
+
+**Layers.** A `preset` fills in everything, and any key next to it changes one part: `steam`, `smoke`, `gloom`,
+`dust`, `spark`, `ember`, `flash`, `chips`, `bones`, `soul`. Lengths are pixels (1/16 block), times are seconds.
+
+| Keys | |
+|---|---|
+| `count`, or `duration` with `rate` | one burst, or a stream sent in pieces of `interval` seconds |
+| `life`, `speed`, `spread`, `size`, `grow`, `spin` | `life` and `grow` (size at the start and the end) are pairs |
+| `drag`, `lift`, `gravity`, `bounce`, `wobble` | motion; particles with `gravity` land on a flat floor (see Limits) |
+| `radius`, `rim`, `ground`, `roll` | start in a disc, only at its edge, along the ground, or rolling outward |
+| `direction` | `[x, y, z]` with +Z forward, or `"outward"`; `aim` names a locator to fly to |
+| `start`, `offset` | when and where the layer begins |
+| `stretch` | the particles fly further if the effect is played longer than wide (see Length and width) |
+
+Three more types are shapes rather than particles: `ring` (a shock wave), `pit` (a glowing hole in the ground)
+and `ribbon` (the trail of a blade, from a `path` of `[x, y, z, x, y, z]` edges).
+
+**Length and width.** `PlayOptions.scale(length, width)` scales what points forward by `length` and everything else by
+`width`. `scale(s)` is `scale(s, s)`.
+
+- `length` counts for each `offset` and the `path` of a `ribbon`, along +Z, and for how far the particles of a layer with
+  `"stretch": true` fly along its `direction` or towards its `aim`.
+- `width` is the size of the particles, which stay square, how far they spread, rise and start from the middle, and the
+  size of a `ring` or a `pit`, which stay round.
+- `stretch` needs a `direction` or an `aim`. It does not go with `gravity`, `ground` or `roll`. Such a layer does not know
+  the floor.
+- The count does not change, so a longer stream is a thinner one.
+
+```java
+fx.play("hyper_beam", instance, muzzle, PlayOptions.create().yaw(yaw).scale(2, 1));   // twice as long
+fx.play("hyper_beam", instance, muzzle, PlayOptions.create().yaw(yaw).scale(1, 3));   // three times as thick
+```
+
+[hyper_beam](src/test/resources/particles/hyper_beam.particle.json) is one of the bundled examples. A simulated effect
+that has `components` is stretched as a whole along its yaw, and a sphere in it becomes an oval.
+
+**Palettes.** Sprites hold no colours, only numbers into a palette. A palette is a list of `#rrggbb` colours,
+bright to dark. There are three ways to recolour an effect:
+
+- `"palette": [...]` on a layer changes that layer. It always wins over the two below.
+- `"palette": [...]` next to `layers` changes every layer.
+- `"palettes": {"fire": [...]}` names more palettes. Pick one with `PlayOptions.palette("fire")`. A name the effect
+  does not have gives the normal colours.
+
+Particles use up to 8 colours, `ring` and `ribbon` up to 5. Give at least 2. If there are fewer than the layer
+uses, the last one is repeated. A `pit` needs all 15 of its colours, because each belongs to one part of it. Give
+it a `palette` of its own if the effect has other palettes. Every palette is stored in the pack, so build the
+pack again after a change.
+
+Your own sprite is 8 pixels wide and high. Its rows are split by `|`, a digit is a colour of the palette and `.`
+is clear:
+
+```json
+{"sprite": {"frames": ["..01....|.0112...|01223...|.1233...|..33...."]}, "palette": ["#ffffff", "#7fd0ff", "#2060c0", "#102040"], "count": 12}
+```
+
+**The resource pack.** Build this once, with the version of the client your players use:
+
+```java
+GpuParticleAtlas atlas = GpuParticleAtlas.of(Key.key("mygame", "fx"), effects);
+atlas.writeResourcePack(pack);                              // font, textures and the pieces of shader
+GpuParticleAtlas.writeShaders(pack, Path.of("client.jar")); // Minecraft's text shader with the particles added
+atlas.saveManifest(Path.of("build/gpu_atlas.json"));
+
+// At runtime:
+fx.setGpuAtlas(GpuParticleAtlas.loadManifest(Path.of("build/gpu_atlas.json")));
+fx.setGpuViewers(player -> hasPack(player));                // the others get the simulated effect
+```
+
+If your pack already changes `text.vsh`, use `GpuParticleAtlas.merge` on your own copy instead of `writeShaders`.
+[WorldSeed Entity Engine](https://github.com/AtlasEngineCa/WorldSeedEntityEngine) does this for you.
+
+**Players without the pack** get a simulated effect, drawn as described under [Backends](#backends). It comes from one
+of two places:
+
+- The `components` of the file, a Snowstorm effect of its own. Nothing compares it with the layers: a change to one has
+  to be made to the other too.
+- The layers, with `"gpu": {"simulate": true, "layers": [...]}` and no `components`. Speed, spread, drag, lift, gravity,
+  life, size, palette and `stretch` are the layer's. There are no sprites, `wobble` or `spin`, `outward` goes straight up,
+  and a `ring`, `pit` or `ribbon` is drawn with particles. At most 48 particles are alive at a time, over all layers; if
+  there would be more, every layer has fewer, but at least one.
+
+Who gets which is decided for each player with `setGpuViewers`. Without that call the library takes
+it that everyone has the pack, and players who do not have it see nothing.
+
+- The server simulates the effect only once such a player is near. If they come later, they see the particles that
+  are alive at that moment.
+- If the pack does not have the effect as it is in the file now, everyone gets the simulated effect. The log says
+  so once.
+- `palette` changes a simulated effect only if that comes from the layers. Set `PlayOptions.color` too if `components`
+  should match.
+- An effect with a `gpu` section, no `simulate` and empty `components` shows these players nothing. With any component
+  in it, the effect is simulated, and what is missing has Snowstorm's defaults: 10 particles every second until you
+  stop it.
+
+To turn the bursts off for everyone, call `fx.setGpuAtlas(null)`. A play with its own `backend` or `particle` is
+always simulated.
+
+**Limits**
+
+- Particles touch no blocks. They only know a flat floor, at the height of the effect itself. An `EffectAnchor` can
+  return another height from `floor()`.
+- A burst cannot change once it has started. `stop()` removes it. Variables, `color` and a new position do nothing
+  to it. Only a `ribbon` follows its anchor.
+- Only players who are near when a burst starts see it. A stream is sent in pieces, so they see its next piece.
+- The layers play once. If the Snowstorm effect loops, only players without the pack see it loop. Its events (sounds
+  and other effects) belong to the simulation and do not come with the layers.
+- There is no additive glow. Particles are drawn like text: they cover what is behind them and do not brighten it.
+- A piece is on screen for 5 seconds at most. The width works from 0.25 to 4, and the length from a sixteenth of the
+  width to 16 times the width.
+- The shader is made for Minecraft 26.4.1. It has run on NVIDIA cards and on Intel Arc, not yet on AMD, older Intel
+  graphics or a Mac.
 
 ## What is supported
 

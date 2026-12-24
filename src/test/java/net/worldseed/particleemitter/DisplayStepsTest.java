@@ -57,7 +57,7 @@ class DisplayStepsTest {
                 e.emitterCreation(), e.emitterUpdate(), e.rate(), e.lifetime(), e.shape(), e.emitterEvents(), e.particleCreation(),
                 e.particleUpdate(), e.particleRender(), e.particleMaxLifetime(), e.particleExpiration(), e.particleEvents(),
                 e.expireIfInBlocks(), e.expireIfNotInBlocks(), e.killPlane(), e.motion(), e.collision(), e.billboard(), e.tint(), e.lit(),
-                e.events(), e.render().withMaxError(0), e.altWhen());
+                e.events(), e.render().withMaxError(0), e.altWhen(), e.gpu());
     }
 
     private static double mean(List<double[]> errors, int column) {

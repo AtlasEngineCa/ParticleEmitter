@@ -22,11 +22,13 @@ public final class PlayOptions {
     final Map<String, Double> variables = new HashMap<>();
     double yaw = Double.NaN;
     double pitch = Double.NaN;
-    double scale = 1;
+    double scale = 1, length = 1;
     double @Nullable [] color;
     @Nullable Particle particle;
     @Nullable ParticleBackend backend;
     @Nullable ParticleFontAtlas fontAtlas;
+    @Nullable String palette;
+    int gpuDelay;
     @Nullable MolangContext.QueryResolver queryResolver;
     @Nullable Predicate<Player> viewerFilter;
     @Nullable Runnable onComplete;
@@ -80,7 +82,19 @@ public final class PlayOptions {
 
     /** Geometric scale of positions and velocities (not of variable-driven sizes). */
     public PlayOptions scale(double scale) {
-        this.scale = scale;
+        return scale(scale, scale);
+    }
+
+    /**
+     * Scales what points forward by {@code length} and everything else by {@code width}: across, up, and the particles
+     * themselves, which stay square. Of a {@code gpu} effect that is every {@code offset} and a {@code ribbon}'s path
+     * along +Z, and how far the particles of a layer with {@code "stretch": true} fly along its direction; other layers
+     * only have a width. A simulated effect is stretched as a whole along its yaw.
+     */
+    public PlayOptions scale(double length, double width) {
+        if (length != width && !(length > 0 && width > 0)) throw new IllegalArgumentException("Length and width must be above 0, not " + length + " and " + width);
+        this.length = length;
+        this.scale = width;
         return this;
     }
 
@@ -124,6 +138,21 @@ public final class PlayOptions {
     /** Custom font atlas override for this play (otherwise uses {@link ParticleEffects#fontAtlas()}). */
     public PlayOptions fontAtlas(@Nullable ParticleFontAtlas atlas) {
         this.fontAtlas = atlas;
+        return this;
+    }
+
+    /** One of the effect's {@code gpu.palettes}. Effects without it, and other backends, keep their own colours. */
+    public PlayOptions palette(@Nullable String name) {
+        this.palette = name;
+        return this;
+    }
+
+    /**
+     * Ticks to wait before the client's graphics card starts to draw. A simulated particle is seen a tick after it is
+     * sent, because the client glides into every step; use 1 to match that when an effect is timed to an animation.
+     */
+    public PlayOptions gpuDelay(int ticks) {
+        this.gpuDelay = Math.max(0, ticks);
         return this;
     }
 

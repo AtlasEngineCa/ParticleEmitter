@@ -1,5 +1,6 @@
 package net.worldseed.particleemitter;
 
+import net.worldseed.particleemitter.effect.GpuEffect;
 import net.worldseed.particleemitter.effect.ParticleEffect;
 import net.worldseed.particleemitter.molang.MolangContext;
 import net.worldseed.particleemitter.runtime.EmitterInstance;
@@ -11,6 +12,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Stream;
 
 import static net.worldseed.particleemitter.TestEffects.effect;
@@ -32,10 +34,14 @@ class ParticleParserTest {
         ParticleEffect effect = ParticleEffect.load(file);
         if (!file.startsWith(Path.of("src/test/resources/particles")))
             assertEquals(List.of(), effect.warnings(), file + " should use only supported Molang");
-        EmitterInstance emitter = new EmitterInstance(effect);
-        emitter.setFrame(0, 64, 0, 0);
-        for (int i = 0; i < 100; i++) emitter.tick();
-        assertTrue(emitter.totalPackets() > 0, file + " produced no packets");
+        // An effect may be simulated from its gpu layers instead of components.
+        List<ParticleEffect> simulated = effect.gpu() == null ? List.of() : effect.gpu().layers().stream().map(GpuEffect.Layer::plain).filter(Objects::nonNull).toList();
+        for (ParticleEffect part : simulated.isEmpty() ? List.of(effect) : simulated) {
+            EmitterInstance emitter = new EmitterInstance(part);
+            emitter.setFrame(0, 64, 0, 0);
+            for (int i = 0; i < 100; i++) emitter.tick();
+            assertTrue(emitter.totalPackets() > 0, file + " produced no packets");
+        }
     }
 
     @Test

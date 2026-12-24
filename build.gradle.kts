@@ -14,7 +14,7 @@ java {
     withSourcesJar()
 }
 
-val minestomVersion = "2026.12.08a-26.4"
+val minestomVersion = "2026.12.17a-26.4.1"
 
 dependencies {
     // Minestom is provided by the host server; it also brings Gson and Adventure.
@@ -60,7 +60,7 @@ publishing {
     publications.create<MavenPublication>("maven") {
         groupId = "net.worldseed.particleemitter"
         artifactId = "ParticleEmitter"
-        version = "2.0.0"
+        version = "2.1.0"
 
         from(components["java"])
     }

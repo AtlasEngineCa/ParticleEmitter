@@ -332,4 +332,28 @@ class EmitterTest {
         assertEquals(200, dust + trail);
         assertTrue(dust > 25 && dust < 75, "about a quarter dust: " + dust);
     }
+
+    /** One number does what it did; two stretch the effect along its yaw, whether or not it turns with it. */
+    @Test
+    void lengthStretchesAlongTheYaw() {
+        for (boolean turns : new boolean[]{true, false}) {
+            // Half a block sideways and one ahead, as the effect itself sees it: yaw 90 faces -X.
+            String at = turns ? "[0.5, 1, 1]" : "[-1, 1, 0.5]";
+            var fx = TestEffects.effect("""
+                    "minecraft:emitter_local_space": {"rotation": %s},
+                    "minecraft:emitter_rate_instant": {"num_particles": 1},
+                    "minecraft:emitter_lifetime_once": {"active_time": 0},
+                    "minecraft:emitter_shape_point": {"offset": %s}
+                    """.formatted(turns, at));
+            for (double length : new double[]{2, 6}) {
+                var em = new EmitterInstance(fx, Map.of(), 2, null, ParticleBackend.of("dust"), fx.render(), true, new SplittableRandom(1));
+                em.setLength(length);
+                em.setFrame(0, 0, 0, 90);
+                var p = em.tick().getFirst();
+                assertEquals(-length, p.x(), 1e-6);
+                assertEquals(2, p.y(), 1e-6);
+                assertEquals(1, p.z(), 1e-6);
+            }
+        }
+    }
 }

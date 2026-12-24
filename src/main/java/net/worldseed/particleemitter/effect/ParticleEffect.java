@@ -24,6 +24,7 @@ import java.util.stream.Stream;
  * @param lit      true if {@code minecraft:particle_appearance_lighting} is present (particles use world light
  *                 instead of full-bright)
  * @param altWhen  per-particle selector for {@link RenderSettings#altParticle()}; null if the effect uses one particle
+ * @param gpu      how the client's graphics card draws the effect, for players with the pack; null if it cannot
  */
 public record ParticleEffect(
         String identifier, String formatVersion, RenderParameters renderParameters,
@@ -35,7 +36,8 @@ public record ParticleEffect(
         ParticleEvent.ParticleEvents particleEvents, Set<String> expireIfInBlocks, Set<String> expireIfNotInBlocks,
         @Nullable ParticleKillPlane killPlane, ParticleMotion motion, @Nullable ParticleCollision collision,
         ParticleBillboard billboard, ParticleTint tint, boolean lit,
-        Map<String, ParticleEvent.Action> events, RenderSettings render, @Nullable MolangExpression altWhen
+        Map<String, ParticleEvent.Action> events, RenderSettings render, @Nullable MolangExpression altWhen,
+        @Nullable GpuEffect gpu
 ) {
     public ParticleEffect {
         warnings = List.copyOf(warnings);

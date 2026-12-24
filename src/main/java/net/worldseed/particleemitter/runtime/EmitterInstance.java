@@ -191,6 +191,11 @@ public final class EmitterInstance {
         thinBeyond = blocks;
     }
 
+    /** The scale along the yaw, if it is not the same as across. See {@link PlayOptions#scale(double, double)}. */
+    public void setLength(double scale) {
+        frame.length = scale;
+    }
+
     public void setVariable(String name, double value) {
         ctx.setVariable(name, value);
     }
@@ -519,13 +524,14 @@ public final class EmitterInstance {
         p.vz = v[2];
 
         LocalSpace space = effect.localSpace();
-        if (space.velocity() && !space.position() && frame.scale > 0) {
+        if (space.velocity() && !space.position() && frame.scale > 0 && frame.length > 0) {
             // The emitter's own movement, from blocks a tick in the world to local blocks a second.
             double perSecond = DT * frame.scale;
             v[0] = frame.vx / perSecond;
             v[1] = frame.vy / perSecond;
             v[2] = frame.vz / perSecond;
             EmitterFrame.rotate(v, -frame.yawOf(p));
+            frame.unstretch(p, v);
             p.vx += v[0];
             p.vy += v[1];
             p.vz += v[2];

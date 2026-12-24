@@ -24,7 +24,7 @@ final class ParticleSimulator {
     private final @Nullable ParticleKillPlane killPlane;
     private final Set<String> expireInBlocks;
     private final Set<String> expireNotInBlocks;
-    private final double[] tmp = new double[3];
+    private final double[] tmp = new double[3], from = new double[3];
     CollisionWorld world = CollisionWorld.EMPTY;
 
     ParticleSimulator(ParticleEffect effect, MolangContext ctx, EmitterFrame frame, EmitterEvents events) {
@@ -114,8 +114,10 @@ final class ParticleSimulator {
     }
 
     private boolean crossedKillPlane(SimParticle p, double fromX, double fromY, double fromZ) {
-        double s = frame.scale;
-        return killPlane != null && killPlane.crossed(fromX * s, fromY * s, fromZ * s, p.lx * s, p.ly * s, p.lz * s);
+        if (killPlane == null) return false;
+        frame.scaled(p, fromX, fromY, fromZ, from);
+        frame.scaled(p, p.lx, p.ly, p.lz, tmp);
+        return killPlane.crossed(from[0], from[1], from[2], tmp[0], tmp[1], tmp[2]);
     }
 
     /** Moves one tick, an axis at a time; an axis that hits a block bounces and stays where it was. */

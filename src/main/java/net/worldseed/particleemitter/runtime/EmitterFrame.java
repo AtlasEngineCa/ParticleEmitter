@@ -6,6 +6,8 @@ import net.worldseed.particleemitter.effect.LocalSpace;
 final class EmitterFrame {
     private final LocalSpace space;
     final double scale;
+    /** The scale along the yaw. */
+    double length;
 
     double x, y, z, yaw, pitch;
     /** Movement over the last tick, in blocks. */
@@ -13,7 +15,7 @@ final class EmitterFrame {
 
     EmitterFrame(LocalSpace space, double scale) {
         this.space = space;
-        this.scale = scale;
+        this.scale = length = scale;
     }
 
     boolean moving() {
@@ -26,9 +28,7 @@ final class EmitterFrame {
 
     /** Local -> world for a point of {@code p}, with the emitter {@code ticksAhead} ticks in the future. */
     void toWorld(SimParticle p, double lx, double ly, double lz, int ticksAhead, double[] out) {
-        out[0] = lx * scale;
-        out[1] = ly * scale;
-        out[2] = lz * scale;
+        scaled(p, lx, ly, lz, out);
         rotate(out, yawOf(p));
         if (space.position()) {
             out[0] += x + vx * ticksAhead;
@@ -43,10 +43,31 @@ final class EmitterFrame {
 
     /** The particle's velocity in the world, in blocks per tick. */
     void velocityToWorld(SimParticle p, double[] out) {
-        out[0] = p.vx * scale * EmitterInstance.DT;
-        out[1] = p.vy * scale * EmitterInstance.DT;
-        out[2] = p.vz * scale * EmitterInstance.DT;
+        scaled(p, p.vx, p.vy, p.vz, out);
+        for (int i = 0; i < 3; i++) out[i] *= EmitterInstance.DT;
         rotate(out, yawOf(p));
+    }
+
+    /** Local space in blocks, before the yaw. */
+    void scaled(SimParticle p, double lx, double ly, double lz, double[] out) {
+        out[0] = lx * scale;
+        out[1] = ly * scale;
+        out[2] = lz * scale;
+        if (length != scale) stretch(p, (length - scale) / scale, out);
+    }
+
+    /** Takes the {@link #length} off again, from what is already in local space by the scale and the yaw. */
+    void unstretch(SimParticle p, double[] v) {
+        if (length != scale) stretch(p, scale / length - 1, v);
+    }
+
+    /** Adds {@code by} times the part of {@code v} that points forward. */
+    private void stretch(SimParticle p, double by, double[] v) {
+        // Without rotation, local space is the world's and forward is wherever the yaw points.
+        double rad = space.rotation() ? 0 : Math.toRadians(space.position() ? yaw : p.fyaw), x = -Math.sin(rad), z = Math.cos(rad);
+        double add = (v[0] * x + v[2] * z) * by;
+        v[0] += x * add;
+        v[2] += z * add;
     }
 
     /** The yaw a particle is turned by; 0 unless the effect rotates with its emitter. */

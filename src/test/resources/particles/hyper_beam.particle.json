@@ -1,0 +1,23 @@
+{
+  "format_version": "1.10.0",
+  "particle_effect": {
+    "description": {
+      "identifier": "example:hyper_beam",
+      "minestom": {
+        "gpu": {
+          "simulate": true,
+          "palettes": {"fire": ["#fffbe0", "#ffe27a", "#ffb02e", "#f26a12", "#9c2f10"]},
+          "palette": ["#ffffff", "#e6d8ff", "#b48cff", "#7a4be0", "#3c1f80"],
+          "layers": [
+            {"type": "ribbon", "duration": 0.5, "path": [[-6, 0, 0, 6, 0, 0], [-6, 0, 160, 6, 0, 160]]},
+            {"type": "ribbon", "duration": 0.5, "path": [[0, -6, 0, 0, 6, 0], [0, -6, 160, 0, 6, 160]]},
+            {"preset": "soul", "stretch": true, "direction": [0, 0, 1], "duration": 0.5, "rate": 80, "life": 0.5, "speed": 320,
+             "same_speed": true, "spread": 0.03, "drag": 0, "lift": 0},
+            {"preset": "ember", "offset": [0, 0, 160], "start": 0.4, "count": 16},
+            {"type": "ring", "radius": 20}
+          ]
+        }
+      }
+    }
+  }
+}

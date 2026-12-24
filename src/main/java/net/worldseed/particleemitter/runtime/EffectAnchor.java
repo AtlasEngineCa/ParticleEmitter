@@ -34,6 +34,16 @@ public interface EffectAnchor {
         return null;
     }
 
+    /** Where a {@code gpu} effect's particles land, and what they fly away from; null for the position itself. */
+    default @Nullable Point floor() {
+        return null;
+    }
+
+    /** A named point that a {@code gpu} effect aims at, or null if there is none. */
+    default @Nullable Point locator(String name) {
+        return null;
+    }
+
     /** A fixed point; {@link EffectHandle#setPosition} moves it. */
     static EffectAnchor at(Instance instance, Point position) {
         return new Fixed(instance, position instanceof Pos p ? p : new Pos(position.x(), position.y(), position.z()));
